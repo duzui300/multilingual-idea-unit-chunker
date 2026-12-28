@@ -1,0 +1,1607 @@
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict
+from collections.abc import Sequence
+import inspect
+import json
+import math
+import os
+from pathlib import Path
+import random
+from statistics import median
+import sys
+import time
+from typing import Any
+import unicodedata
+
+SUPPORTED_LANGS: tuple[str, ...] = ("en", "es", "fr", "ja", "ko", "de", "zh", "it", "pt")
+SPACED_LANGS: frozenset[str] = frozenset({"en", "es", "fr", "de", "it", "pt", "ko"})
+ID2LABEL: dict[int, str] = {0: "O", 1: "B_L1", 2: "B_L2"}
+LABEL2ID: dict[str, int] = {"O": 0, "B_L1": 1, "B_L2": 2}
+
+CLOSING_PUNCT: frozenset[str] = frozenset(".,;:!?)]}»」』）。、，；：！？…》】〉〕”’")
+UNAMBIGUOUS_OPENING_PUNCT: frozenset[str] = frozenset("([{«「『（《¡¿【〈〔“")
+SENTENCE_END_PUNCT: frozenset[str] = frozenset(".!?。！？")
+TRAILING_CLOSERS: frozenset[str] = frozenset(")]}»」』）”’\"'")
+CLAUSE_END_PUNCT: frozenset[str] = frozenset(",.;:!?，。；：！？、")
+AMBIGUOUS_QUOTES: frozenset[str] = frozenset({"\"", "'"})
+
+DROPPABLE_COMMAS_SPACED: frozenset[str] = frozenset({","})
+DROPPABLE_COMMAS_UNSPACED: frozenset[str] = frozenset({"，", "、"})
+
+KNOWN_ABBREVS: frozenset[str] = frozenset(
+    {
+        "mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "sr.", "jr.",
+        "vs.", "etc.", "e.g.", "i.e.", "u.s.", "u.k.", "fig.", "no.",
+    }
+)
+JA_BOUND_PARTICLES: frozenset[str] = frozenset("はがをにでとのへもや")
+JA_CLAUSE_LEAD_BREAKS: frozenset[str] = frozenset("、。！？「『（")
+ZH_BOUND_PARTICLES: frozenset[str] = frozenset("的了着过得地")
+ZH_CONTENT_WORD_PREFIXES: tuple[str, ...] = (
+    "的确", "了解", "地球", "地区", "地方", "地域", "地面", "地下", "地理", "地位", "地址",
+    "地铁", "过程", "过去", "过度", "过滤", "过敏", "得到", "得以", "得出", "得分", "得知",
+)
+KO_BOUND_PARTICLES: frozenset[str] = frozenset(
+    {"은", "는", "이", "가", "을", "를", "에", "에서", "의", "와", "과", "도", "만", "로", "으로", "부터", "까지"}
+)
+LANG_ORPHAN_STOPWORDS: dict[str, frozenset[str]] = {
+    "en": frozenset({
+        "a", "an", "the", "of", "to", "in", "on", "at", "by", "for", "with", "from", "as",
+        "into", "onto", "upon", "and", "or", "but", "nor", "so", "yet", "that", "which",
+        "who", "whom", "whose", "although", "though", "because", "while", "whereas", "if",
+        "unless", "until", "since", "whether", "than",
+    }),
+    "es": frozenset({
+        "el", "la", "los", "las", "un", "una", "unos", "unas", "al", "del", "de", "en", "a",
+        "con", "por", "para", "sin", "sobre", "entre", "hacia", "hasta", "desde", "y", "e",
+        "o", "u", "pero", "sino", "que", "aunque", "porque", "mientras", "si", "como",
+    }),
+    "fr": frozenset({
+        "le", "la", "les", "un", "une", "des", "du", "au", "aux", "de", "d", "à", "en",
+        "dans", "sur", "sous", "par", "pour", "avec", "sans", "chez", "vers", "entre", "et",
+        "ou", "mais", "donc", "or", "ni", "car", "que", "qui", "dont", "quoique", "puisque",
+        "si", "comme",
+    }),
+    "de": frozenset({
+        "der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem", "einer",
+        "eines", "in", "im", "an", "am", "auf", "aus", "bei", "beim", "mit", "nach", "seit",
+        "von", "vom", "zu", "zum", "zur", "für", "über", "unter", "vor", "durch", "gegen",
+        "ohne", "um", "und", "oder", "aber", "denn", "sondern", "dass", "weil", "obwohl",
+        "während", "wenn", "als", "ob",
+    }),
+    "it": frozenset({
+        "il", "lo", "la", "i", "gli", "le", "un", "uno", "una", "del", "dello", "della",
+        "dei", "degli", "delle", "al", "allo", "alla", "ai", "agli", "alle", "dal", "dallo",
+        "dalla", "nel", "nello", "nella", "sul", "sullo", "sulla", "di", "a", "da", "in",
+        "con", "su", "per", "tra", "fra", "e", "ed", "o", "ma", "che", "cui", "sebbene",
+        "benché", "perché", "mentre", "se", "come",
+    }),
+    "pt": frozenset({
+        "o", "a", "os", "as", "um", "uma", "uns", "umas", "do", "da", "dos", "das", "no",
+        "na", "nos", "nas", "ao", "à", "aos", "às", "pelo", "pela", "de", "em", "por",
+        "para", "com", "sem", "sobre", "entre", "até", "desde", "e", "ou", "mas", "porém",
+        "que", "embora", "porque", "enquanto", "se", "como",
+    }),
+}
+LANG_DANGLING_ARTICLES: dict[str, frozenset[str]] = {
+    "en": frozenset({"a", "an", "the"}),
+    "es": frozenset({"el", "la", "los", "las", "un", "una", "del", "al"}),
+    "fr": frozenset({"le", "la", "les", "un", "une", "des", "du", "au", "aux"}),
+    "de": frozenset({"der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem", "einer", "eines"}),
+    "it": frozenset({"il", "lo", "la", "gli", "un", "uno", "una"}),
+    "pt": frozenset({"o", "a", "os", "as", "um", "uma", "do", "da", "no", "na"}),
+}
+
+
+def read_jsonl(path: str | Path) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    with Path(path).open("r", encoding="utf-8", newline="\n") as fh:
+        for line in fh:
+            stripped = line.strip()
+            if stripped:
+                records.append(json.loads(stripped))
+    return records
+
+
+def _trimmed_span(text: str, start: int, end: int) -> tuple[int, int]:
+    n = len(text)
+    ts = max(0, min(start, n))
+    te = max(ts, min(end, n))
+    while ts < te and text[ts].isspace():
+        ts += 1
+    while te > ts and text[te - 1].isspace():
+        te -= 1
+    return ts, te
+
+
+def align_char_breaks_to_tokens(
+    text: str,
+    offsets: Sequence[tuple[int, int]],
+    breaks: Sequence[dict[str, int]],
+    special_tokens_mask: Sequence[int] | None = None,
+) -> list[int]:
+    labels: list[int] = []
+    trimmed_tokens: list[tuple[int, int, int]] = []
+    for tok_idx, (s, e) in enumerate(offsets):
+        is_special = (s == 0 and e == 0) or (
+            special_tokens_mask is not None and bool(special_tokens_mask[tok_idx])
+        )
+        if is_special:
+            labels.append(-100)
+            continue
+        labels.append(0)
+        ts, te = _trimmed_span(text, s, e)
+        if ts < te:
+            trimmed_tokens.append((tok_idx, ts, te))
+
+    if not trimmed_tokens or not breaks:
+        return labels
+
+    text_len = len(text)
+    for b in breaks:
+        c = min(int(b["char_idx"]), text_len)
+        level = int(b["level"])
+        while c > 0 and text[c - 1].isspace():
+            c -= 1
+        if c <= 0:
+            continue
+        exact_tok: int | None = None
+        straddle_tok: int | None = None
+        for tok_idx, ts, te in trimmed_tokens:
+            if te == c:
+                exact_tok = tok_idx
+            elif ts < c < te:
+                straddle_tok = tok_idx
+        chosen = exact_tok if exact_tok is not None else straddle_tok
+        if chosen is not None:
+            labels[chosen] = max(labels[chosen], level)
+
+    return labels
+
+
+def compute_windows(
+    num_tokens: int,
+    window: int = 512,
+    stride: int = 256,
+    margin: int = 64,
+) -> list[tuple[int, int, int, int]]:
+    if num_tokens <= 0:
+        return []
+    if num_tokens <= window:
+        return [(0, num_tokens, 0, num_tokens)]
+    effective_margin = min(margin, max(0, (window - 1) // 2))
+    effective_stride = min(stride, max(1, window - 2 * effective_margin))
+
+    raw_windows: list[tuple[int, int]] = []
+    pos = 0
+    while True:
+        end = min(pos + window, num_tokens)
+        start = max(0, end - window)
+        if not raw_windows or raw_windows[-1] != (start, end):
+            raw_windows.append((start, end))
+        if end >= num_tokens:
+            break
+        pos += effective_stride
+
+    specs: list[tuple[int, int, int, int]] = []
+    n_win = len(raw_windows)
+    for i, (win_start, win_end) in enumerate(raw_windows):
+        trust_start = 0 if i == 0 else (win_start + raw_windows[i - 1][1]) // 2
+        trust_end = num_tokens if i == n_win - 1 else (raw_windows[i + 1][0] + win_end) // 2
+        specs.append((win_start, win_end, trust_start, trust_end))
+    return specs
+
+
+def _is_closing_quote_at(text: str, idx: int) -> bool:
+    n = len(text)
+    if idx >= n or text[idx] not in AMBIGUOUS_QUOTES:
+        return False
+    if idx == 0 or text[idx - 1].isspace():
+        return False
+    nxt = idx + 1
+    return nxt >= n or text[nxt].isspace() or text[nxt] in CLOSING_PUNCT or text[nxt] in AMBIGUOUS_QUOTES
+
+
+def _advance_past_closing_punct(text: str, idx: int) -> int:
+    n = len(text)
+    cur = idx
+    while cur < n:
+        if text[cur] in CLOSING_PUNCT or _is_closing_quote_at(text, cur):
+            cur += 1
+        else:
+            break
+    return cur
+
+
+def _is_stranded_opening_punct(text: str, idx: int) -> bool:
+    if idx <= 0:
+        return True
+    prev_char = text[idx - 1]
+    if prev_char in UNAMBIGUOUS_OPENING_PUNCT:
+        return True
+    return prev_char in AMBIGUOUS_QUOTES and (idx == 1 or text[idx - 2].isspace())
+
+
+def decode_token_predictions_to_breaks(
+    text: str,
+    offsets: Sequence[tuple[int, int]],
+    labels: Sequence[int],
+    lang: str,
+    special_tokens_mask: Sequence[int] | None = None,
+) -> list[dict[str, int]]:
+    text_len = len(text)
+    if text_len == 0:
+        return []
+    is_spaced = lang in SPACED_LANGS
+    by_char_idx: dict[int, int] = {}
+
+    for tok_idx, ((s, e), label) in enumerate(zip(offsets, labels)):
+        if label not in (1, 2):
+            continue
+        is_special = (s == 0 and e == 0) or (
+            special_tokens_mask is not None and bool(special_tokens_mask[tok_idx])
+        )
+        if is_special:
+            continue
+        ts, te = _trimmed_span(text, s, e)
+        if ts >= te:
+            continue
+
+        idx = te
+        next_non_space = idx
+        while next_non_space < text_len and text[next_non_space].isspace():
+            next_non_space += 1
+
+        if idx < text_len and (text[idx] in CLOSING_PUNCT or _is_closing_quote_at(text, idx)):
+            idx = _advance_past_closing_punct(text, idx)
+        elif next_non_space < text_len and text[next_non_space] in CLOSING_PUNCT:
+            idx = _advance_past_closing_punct(text, next_non_space)
+
+        while idx > 0 and text[idx - 1].isspace():
+            idx -= 1
+        if idx <= 0 or idx >= text_len:
+            continue
+        if is_spaced and not text[idx].isspace():
+            continue
+        if _is_stranded_opening_punct(text, idx):
+            continue
+        if label > by_char_idx.get(idx, 0):
+            by_char_idx[idx] = int(label)
+
+    return [{"char_idx": idx, "level": by_char_idx[idx]} for idx in sorted(by_char_idx)]
+
+
+def iter_chunks(text: str, breaks: Sequence[dict[str, int]]) -> list[tuple[int, int, str, int]]:
+    n = len(text)
+    if n == 0:
+        return []
+    ordered = sorted(((int(b["char_idx"]), int(b["level"])) for b in breaks), key=lambda x: x[0])
+    spans: list[tuple[int, int, str, int]] = []
+    seg_start = 0
+    for idx, level in ordered:
+        s, e = seg_start, idx
+        while s < e and text[s].isspace():
+            s += 1
+        while e > s and text[e - 1].isspace():
+            e -= 1
+        if s < e:
+            spans.append((s, e, text[s:e], level))
+        seg_start = idx
+    s, e = seg_start, n
+    while s < e and text[s].isspace():
+        s += 1
+    while e > s and text[e - 1].isspace():
+        e -= 1
+    if s < e:
+        spans.append((s, e, text[s:e], 0))
+    return spans
+
+
+def _strip_edge_punct(token: str) -> str:
+    start = 0
+    end = len(token)
+    while start < end and unicodedata.category(token[start]).startswith("P"):
+        start += 1
+    while end > start and unicodedata.category(token[end - 1]).startswith("P"):
+        end -= 1
+    return token[start:end]
+
+
+def _is_punct_only(text: str) -> bool:
+    has_non_space = False
+    for ch in text:
+        if ch.isspace():
+            continue
+        has_non_space = True
+        if not unicodedata.category(ch).startswith("P"):
+            return False
+    return has_non_space
+
+
+def _is_sentence_terminal(text: str, idx: int) -> bool:
+    k = idx - 1
+    while k >= 0 and text[k] in TRAILING_CLOSERS:
+        k -= 1
+    if k < 0 or text[k] not in SENTENCE_END_PUNCT:
+        return False
+    if text[k] == ".":
+        token_start = k
+        while token_start > 0 and not text[token_start - 1].isspace():
+            token_start -= 1
+        token = text[token_start : k + 1].lstrip("([{\"'«“").lower()
+        if token in KNOWN_ABBREVS:
+            return False
+    return True
+
+
+def check_hard_violations(text: str, breaks: Sequence[dict[str, int]], lang: str) -> list[str]:
+    failures: list[str] = []
+    text_len = len(text)
+    parsed = [(int(b["char_idx"]), int(b["level"])) for b in breaks]
+
+    if not parsed:
+        if text_len >= 40 or (lang in SPACED_LANGS and len(text.split()) >= 10):
+            failures.append("ZERO_BREAKS_LONG_TEXT")
+
+    for idx, level in parsed:
+        if idx <= 0 or idx >= text_len:
+            failures.append("OUT_OF_BOUNDS")
+            continue
+        prev_char = text[idx - 1]
+        next_char = text[idx]
+        if prev_char.isspace():
+            failures.append("NON_CANONICAL_WHITESPACE")
+        next_ns = idx
+        while next_ns < text_len and text[next_ns].isspace():
+            next_ns += 1
+        if next_ns < text_len and text[next_ns] in CLOSING_PUNCT:
+            failures.append("DETACHED_CLOSING_PUNCT")
+        elif lang in SPACED_LANGS and not next_char.isspace():
+            failures.append("MID_WORD_SPLIT")
+        if prev_char in UNAMBIGUOUS_OPENING_PUNCT or (
+            prev_char == '"' and (idx == 1 or text[idx - 2].isspace())
+        ):
+            failures.append("STRANDED_OPENING_PUNCT")
+        if level == 1 and _is_sentence_terminal(text, idx):
+            failures.append("SENTENCE_END_LEVEL_1")
+
+    boundaries = [0, *(idx for idx, _ in parsed), text_len]
+    orphans = LANG_ORPHAN_STOPWORDS.get(lang, frozenset())
+    articles = LANG_DANGLING_ARTICLES.get(lang, frozenset())
+    prev_stripped = ""
+    num_chunks = len(boundaries) - 1
+    for seg_i in range(num_chunks):
+        stripped = text[boundaries[seg_i] : boundaries[seg_i + 1]].strip()
+        if not stripped:
+            failures.append("EMPTY_CHUNK")
+            prev_stripped = ""
+            continue
+        if _is_punct_only(stripped):
+            failures.append("PUNCT_ONLY_CHUNK")
+            prev_stripped = stripped
+            continue
+        is_final = seg_i == num_chunks - 1
+        if lang in SPACED_LANGS and lang != "ko":
+            words = stripped.split()
+            if len(words) == 1 and _strip_edge_punct(words[0]).lower() in orphans:
+                failures.append("ORPHAN_FUNCTION_WORD")
+            if not is_final and stripped[-1] not in CLAUSE_END_PUNCT:
+                if _strip_edge_punct(words[-1]).lower() in articles:
+                    failures.append("DANGLING_ARTICLE")
+        elif lang == "ko":
+            words = stripped.split()
+            if len(words) == 1 and _strip_edge_punct(words[0]) in KO_BOUND_PARTICLES:
+                failures.append("ORPHAN_BOUND_PARTICLE")
+        elif lang == "ja" and seg_i > 0:
+            first_ch = stripped[0]
+            if (len(stripped) == 1 and first_ch in JA_BOUND_PARTICLES) or first_ch == "を":
+                failures.append("ORPHAN_BOUND_PARTICLE")
+            elif first_ch in JA_BOUND_PARTICLES:
+                prev_last = prev_stripped[-1] if prev_stripped else ""
+                if prev_last not in JA_CLAUSE_LEAD_BREAKS and prev_last not in JA_BOUND_PARTICLES:
+                    failures.append("ORPHAN_BOUND_PARTICLE")
+        elif lang == "zh" and seg_i > 0:
+            first_ch = stripped[0]
+            if len(stripped) == 1 and first_ch in ZH_BOUND_PARTICLES:
+                failures.append("ORPHAN_BOUND_PARTICLE")
+            elif first_ch in ZH_BOUND_PARTICLES and not stripped.startswith(ZH_CONTENT_WORD_PREFIXES):
+                failures.append("ORPHAN_BOUND_PARTICLE")
+        prev_stripped = stripped
+
+    return failures
+
+
+def strip_all_non_numeric_commas(record: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    text = record["text"]
+    lang = record["lang"]
+    targets = DROPPABLE_COMMAS_SPACED if lang in SPACED_LANGS else DROPPABLE_COMMAS_UNSPACED
+    n = len(text)
+    removed_set: set[int] = set()
+    for i, ch in enumerate(text):
+        if ch not in targets:
+            continue
+        if ch == "," and i > 0 and i + 1 < n and text[i - 1].isdigit() and text[i + 1].isdigit():
+            continue
+        removed_set.add(i)
+
+    if not removed_set:
+        return {**record, "breaks": [dict(b) for b in record["breaks"]]}, 0
+
+    new_chars: list[str] = []
+    index_map = [0] * (n + 1)
+    shift = 0
+    for i, ch in enumerate(text):
+        index_map[i] = i - shift
+        if i in removed_set:
+            shift += 1
+        else:
+            new_chars.append(ch)
+    index_map[n] = n - shift
+    new_text = "".join(new_chars)
+
+    new_breaks: list[dict[str, int]] = []
+    seen: set[int] = set()
+    for b in record["breaks"]:
+        mapped = index_map[int(b["char_idx"])]
+        while mapped > 0 and new_text[mapped - 1].isspace():
+            mapped -= 1
+        if 0 < mapped < len(new_text) and mapped not in seen:
+            seen.add(mapped)
+            new_breaks.append({"char_idx": mapped, "level": int(b["level"])})
+
+    out = dict(record)
+    out["text"] = new_text
+    out["breaks"] = new_breaks
+    return out, len(removed_set)
+
+
+def _prf(tp: int, fp: int, fn: int) -> dict[str, float | int]:
+    if tp == 0 and fp == 0 and fn == 0:
+        return {"precision": 1.0, "recall": 1.0, "f1": 1.0, "tp": 0, "fp": 0, "fn": 0}
+    precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+    recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+    f1 = (2.0 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
+    return {
+        "precision": round(precision, 6),
+        "recall": round(recall, 6),
+        "f1": round(f1, 6),
+        "tp": tp,
+        "fp": fp,
+        "fn": fn,
+    }
+
+
+def _percentile(values: Sequence[float | int], p: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    idx = (len(ordered) - 1) * p
+    lo = math.floor(idx)
+    hi = math.ceil(idx)
+    if lo == hi:
+        return round(float(ordered[lo]), 4)
+    return round(float(ordered[lo] + (ordered[hi] - ordered[lo]) * (idx - lo)), 4)
+
+
+def _length_stats(values: Sequence[int]) -> dict[str, float]:
+    if not values:
+        return {"mean": 0.0, "median": 0.0, "p95": 0.0}
+    return {
+        "mean": round(sum(values) / len(values), 3),
+        "median": round(float(median(values)), 3),
+        "p95": round(_percentile(values, 0.95), 3),
+    }
+
+
+def evaluate_predictions(
+    records: Sequence[dict[str, Any]],
+    pred_breaks_list: Sequence[list[dict[str, int]]],
+) -> dict[str, Any]:
+    def _empty_bucket() -> dict[str, Any]:
+        return {
+            "count": 0,
+            "unlab": [0, 0, 0],
+            "exact": [0, 0, 0],
+            "l1": [0, 0, 0],
+            "l2": [0, 0, 0],
+            "violations_records": 0,
+            "violation_counts": defaultdict(int),
+            "chunk_chars": [],
+            "chunk_words": [],
+        }
+
+    overall = _empty_bucket()
+    by_lang: dict[str, dict[str, Any]] = defaultdict(_empty_bucket)
+
+    for rec, pred_breaks in zip(records, pred_breaks_list):
+        lang = rec["lang"]
+        text = rec["text"]
+        gold_breaks = rec["breaks"]
+
+        g_u = {int(b["char_idx"]) for b in gold_breaks}
+        p_u = {int(b["char_idx"]) for b in pred_breaks}
+        g_e = {(int(b["char_idx"]), int(b["level"])) for b in gold_breaks}
+        p_e = {(int(b["char_idx"]), int(b["level"])) for b in pred_breaks}
+        g_l1 = {int(b["char_idx"]) for b in gold_breaks if int(b["level"]) == 1}
+        p_l1 = {int(b["char_idx"]) for b in pred_breaks if int(b["level"]) == 1}
+        g_l2 = {int(b["char_idx"]) for b in gold_breaks if int(b["level"]) == 2}
+        p_l2 = {int(b["char_idx"]) for b in pred_breaks if int(b["level"]) == 2}
+
+        counts = {
+            "unlab": (len(g_u & p_u), len(p_u - g_u), len(g_u - p_u)),
+            "exact": (len(g_e & p_e), len(p_e - g_e), len(g_e - p_e)),
+            "l1": (len(g_l1 & p_l1), len(p_l1 - g_l1), len(g_l1 - p_l1)),
+            "l2": (len(g_l2 & p_l2), len(p_l2 - g_l2), len(g_l2 - p_l2)),
+        }
+        viols = check_hard_violations(text, pred_breaks, lang)
+        chunks = iter_chunks(text, pred_breaks)
+        c_chars = [len(ct) for _, _, ct, _ in chunks]
+        c_words = [len(ct.split()) for _, _, ct, _ in chunks]
+
+        for bucket in (overall, by_lang[lang]):
+            bucket["count"] += 1
+            for key, (tp, fp, fn) in counts.items():
+                bucket[key][0] += tp
+                bucket[key][1] += fp
+                bucket[key][2] += fn
+            if viols:
+                bucket["violations_records"] += 1
+                for code in set(viols):
+                    bucket["violation_counts"][code] += 1
+            bucket["chunk_chars"].extend(c_chars)
+            bucket["chunk_words"].extend(c_words)
+
+    def _finalize(bucket: dict[str, Any]) -> dict[str, Any]:
+        unlab = _prf(*bucket["unlab"])
+        exact = _prf(*bucket["exact"])
+        l1 = _prf(*bucket["l1"])
+        l2 = _prf(*bucket["l2"])
+        macro_f1 = round((float(l1["f1"]) + float(l2["f1"])) / 2.0, 6)
+        n = bucket["count"]
+        return {
+            "count": n,
+            "unlabeled": unlab,
+            "exact": exact,
+            "level_1": l1,
+            "level_2": l2,
+            "macro_f1": macro_f1,
+            "hard_violation_rate": round(bucket["violations_records"] / n, 6) if n else 0.0,
+            "violation_breakdown": dict(sorted(bucket["violation_counts"].items())),
+            "chunk_len_chars": _length_stats(bucket["chunk_chars"]),
+            "chunk_len_words": _length_stats(bucket["chunk_words"]),
+        }
+
+    return {
+        "overall": _finalize(overall),
+        "per_lang": {lang: _finalize(by_lang[lang]) for lang in sorted(by_lang)},
+    }
+
+
+def decode_from_logits(
+    records: Sequence[dict[str, Any]],
+    logits_and_offsets: Sequence[tuple[Any, list[tuple[int, int]]]],
+    label_biases: Sequence[float] = (0.0, 0.0, 0.0),
+) -> list[list[dict[str, int]]]:
+    import numpy as np
+
+    bias_arr = np.asarray(label_biases, dtype=np.float32)
+    decoded: list[list[dict[str, int]]] = []
+    for rec, (logits, offsets) in zip(records, logits_and_offsets):
+        if len(offsets) == 0:
+            decoded.append([])
+            continue
+        pred_ids = np.argmax(logits + bias_arr, axis=-1).tolist()
+        decoded.append(
+            decode_token_predictions_to_breaks(rec["text"], offsets, pred_ids, rec["lang"])
+        )
+    return decoded
+
+
+def tune_label_biases(
+    records: Sequence[dict[str, Any]],
+    logits_and_offsets: Sequence[tuple[Any, list[tuple[int, int]]]],
+) -> dict[str, Any]:
+    raw_preds = decode_from_logits(records, logits_and_offsets, (0.0, 0.0, 0.0))
+    raw_eval = evaluate_predictions(records, raw_preds)
+    raw_macro = float(raw_eval["overall"]["macro_f1"])
+
+    best_biases = [0.0, 0.0, 0.0]
+    best_macro = raw_macro
+
+    # Coarse grid then local refinement over (bias_1, bias_2) to correct class-weight prior shift.
+    coarse = [round(-1.5 + 0.25 * k, 4) for k in range(13)]
+    for b1 in coarse:
+        for b2 in coarse:
+            preds = decode_from_logits(records, logits_and_offsets, (0.0, b1, b2))
+            macro = float(evaluate_predictions(records, preds)["overall"]["macro_f1"])
+            if macro > best_macro + 1e-6:
+                best_macro = macro
+                best_biases = [0.0, b1, b2]
+
+    center_b1, center_b2 = best_biases[1], best_biases[2]
+    fine_b1 = [round(center_b1 + 0.05 * k, 4) for k in range(-4, 5)]
+    fine_b2 = [round(center_b2 + 0.05 * k, 4) for k in range(-4, 5)]
+    for b1 in fine_b1:
+        for b2 in fine_b2:
+            preds = decode_from_logits(records, logits_and_offsets, (0.0, b1, b2))
+            macro = float(evaluate_predictions(records, preds)["overall"]["macro_f1"])
+            if macro > best_macro + 1e-6:
+                best_macro = macro
+                best_biases = [0.0, b1, b2]
+
+    return {
+        "label_biases": best_biases,
+        "temperature": 1.0,
+        "val_macro_f1_raw": raw_macro,
+        "val_macro_f1_tuned": best_macro,
+        "val_macro_f1_gain": round(best_macro - raw_macro, 6),
+    }
+
+
+def _detect_precision(device: Any) -> dict[str, Any]:
+    import torch
+
+    if device.type != "cuda":
+        return {"mode": "fp32", "amp_dtype": None, "use_scaler": False, "sm_major": 0, "sm_minor": 0}
+    major, minor = torch.cuda.get_device_capability(device)
+    bf16_ok = bool(major >= 8 and torch.cuda.is_bf16_supported())
+    if bf16_ok:
+        return {
+            "mode": "bf16",
+            "amp_dtype": torch.bfloat16,
+            "use_scaler": False,
+            "sm_major": major,
+            "sm_minor": minor,
+        }
+    return {
+        "mode": "fp16",
+        "amp_dtype": torch.float16,
+        "use_scaler": True,
+        "sm_major": major,
+        "sm_minor": minor,
+    }
+
+
+def _seed_everything(seed: int) -> None:
+    import numpy as np
+    import torch
+
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+def _load_model(model_name_or_path: str, *, force_eager: bool) -> Any:
+    from transformers import AutoConfig, AutoModelForTokenClassification
+
+    config = AutoConfig.from_pretrained(
+        model_name_or_path,
+        num_labels=3,
+        id2label=ID2LABEL,
+        label2id=LABEL2ID,
+    )
+    if hasattr(config, "reference_compile") and (force_eager or sys.platform == "win32"):
+        config.reference_compile = False
+
+    load_kwargs: dict[str, Any] = {"config": config, "use_kernels": False}
+    if force_eager:
+        load_kwargs["attn_implementation"] = "eager"
+    try:
+        return AutoModelForTokenClassification.from_pretrained(model_name_or_path, **load_kwargs)
+    except TypeError:
+        load_kwargs.pop("use_kernels", None)
+        try:
+            return AutoModelForTokenClassification.from_pretrained(model_name_or_path, **load_kwargs)
+        except TypeError:
+            load_kwargs.pop("attn_implementation", None)
+            return AutoModelForTokenClassification.from_pretrained(model_name_or_path, **load_kwargs)
+
+
+def _build_train_dataset(
+    records: Sequence[dict[str, Any]],
+    tokenizer: Any,
+    max_length: int,
+) -> list[dict[str, list[int]]]:
+    items: list[dict[str, list[int]]] = []
+    for rec in records:
+        enc = tokenizer(
+            rec["text"],
+            return_offsets_mapping=True,
+            return_special_tokens_mask=True,
+            truncation=True,
+            max_length=max_length,
+        )
+        offsets = [tuple(pair) for pair in enc["offset_mapping"]]
+        spec_mask = [int(x) for x in enc["special_tokens_mask"]]
+        labels = align_char_breaks_to_tokens(
+            rec["text"],
+            offsets,
+            rec["breaks"],
+            special_tokens_mask=spec_mask,
+        )
+        items.append(
+            {
+                "input_ids": [int(x) for x in enc["input_ids"]],
+                "attention_mask": [int(x) for x in enc["attention_mask"]],
+                "labels": labels,
+            }
+        )
+    return items
+
+
+def _resolve_special_ids(tokenizer: Any) -> tuple[int | None, int | None, int]:
+    cls_id = tokenizer.cls_token_id
+    if cls_id is None:
+        cls_id = tokenizer.bos_token_id
+    sep_id = tokenizer.sep_token_id
+    if sep_id is None:
+        sep_id = tokenizer.eos_token_id
+    pad_id = tokenizer.pad_token_id
+    if pad_id is None:
+        pad_id = sep_id if sep_id is not None else 0
+    return (
+        int(cls_id) if cls_id is not None else None,
+        int(sep_id) if sep_id is not None else None,
+        int(pad_id),
+    )
+
+
+def _encode_eval_items(
+    records: Sequence[dict[str, Any]],
+    tokenizer: Any,
+    max_length: int,
+    stride: int = 256,
+    margin: int = 64,
+) -> tuple[list[dict[str, Any]], int | None, int | None, int]:
+    cls_id, sep_id, pad_id = _resolve_special_ids(tokenizer)
+    special_overhead = (1 if cls_id is not None else 0) + (1 if sep_id is not None else 0)
+    content_window = max(1, max_length - special_overhead)
+
+    encoded: list[dict[str, Any]] = []
+    for rec in records:
+        enc = tokenizer(
+            rec["text"],
+            add_special_tokens=False,
+            return_offsets_mapping=True,
+            truncation=False,
+        )
+        ids = [int(x) for x in enc["input_ids"]]
+        offsets = [tuple(pair) for pair in enc["offset_mapping"]]
+        windows = compute_windows(len(ids), window=content_window, stride=stride, margin=margin)
+        encoded.append({"ids": ids, "offsets": offsets, "windows": windows})
+    return encoded, cls_id, sep_id, pad_id
+
+
+def predict_logits_pytorch(
+    model: Any,
+    tokenizer: Any,
+    records: Sequence[dict[str, Any]],
+    device: Any,
+    amp_dtype: Any,
+    max_length: int,
+    eval_batch_size: int,
+    class_weights_tensor: Any | None = None,
+) -> tuple[list[tuple[Any, list[tuple[int, int]]]], float | None]:
+    import numpy as np
+    import torch
+
+    model.eval()
+    encoded, cls_id, sep_id, pad_id = _encode_eval_items(records, tokenizer, max_length)
+    prefix = [cls_id] if cls_id is not None else []
+    suffix = [sep_id] if sep_id is not None else []
+
+    # Flatten all windows across records so short and long paragraphs batch together cleanly.
+    jobs: list[tuple[int, tuple[int, int, int, int], list[int]]] = []
+    for rec_idx, item in enumerate(encoded):
+        for win in item["windows"]:
+            win_start, win_end, _, _ = win
+            seq = prefix + item["ids"][win_start:win_end] + suffix
+            jobs.append((rec_idx, win, seq))
+
+    stitched: list[Any] = [
+        np.zeros((len(item["ids"]), 3), dtype=np.float32) for item in encoded
+    ]
+
+    with torch.no_grad():
+        for start in range(0, len(jobs), eval_batch_size):
+            batch = jobs[start : start + eval_batch_size]
+            max_len = max(len(seq) for _, _, seq in batch)
+            bsz = len(batch)
+            input_ids = torch.full((bsz, max_len), pad_id, dtype=torch.long, device=device)
+            attention_mask = torch.zeros((bsz, max_len), dtype=torch.long, device=device)
+            for row, (_, _, seq) in enumerate(batch):
+                seq_len = len(seq)
+                input_ids[row, :seq_len] = torch.tensor(seq, dtype=torch.long, device=device)
+                attention_mask[row, :seq_len] = 1
+
+            if amp_dtype is not None and device.type == "cuda":
+                with torch.amp.autocast(device_type="cuda", dtype=amp_dtype):
+                    logits = model(input_ids=input_ids, attention_mask=attention_mask).logits
+            else:
+                logits = model(input_ids=input_ids, attention_mask=attention_mask).logits
+
+            logits_np = logits.float().cpu().numpy()
+            for row, (rec_idx, win, seq) in enumerate(batch):
+                win_start, win_end, trust_start, trust_end = win
+                content_logits = logits_np[row, len(prefix) : len(seq) - len(suffix)]
+                local_s = trust_start - win_start
+                local_e = trust_end - win_start
+                stitched[rec_idx][trust_start:trust_end] = content_logits[local_s:local_e]
+
+    val_loss: float | None = None
+    if class_weights_tensor is not None:
+        loss_fn = torch.nn.CrossEntropyLoss(
+            weight=class_weights_tensor.cpu(),
+            ignore_index=-100,
+        )
+        total_loss = 0.0
+        total_tokens = 0
+        for rec, item, rec_logits in zip(records, encoded, stitched):
+            if len(item["offsets"]) == 0:
+                continue
+            gold_labels = align_char_breaks_to_tokens(rec["text"], item["offsets"], rec["breaks"])
+            logits_t = torch.from_numpy(rec_logits)
+            labels_t = torch.tensor(gold_labels, dtype=torch.long)
+            active = int((labels_t != -100).sum().item())
+            if active > 0:
+                total_loss += float(loss_fn(logits_t, labels_t).item()) * active
+                total_tokens += active
+        val_loss = round(total_loss / total_tokens, 6) if total_tokens else 0.0
+
+    result = [(stitched[i], encoded[i]["offsets"]) for i in range(len(records))]
+    return result, val_loss
+
+
+def predict_logits_onnx(
+    session: Any,
+    tokenizer: Any,
+    records: Sequence[dict[str, Any]],
+    max_length: int,
+    eval_batch_size: int = 16,
+) -> list[tuple[Any, list[tuple[int, int]]]]:
+    import numpy as np
+
+    encoded, cls_id, sep_id, pad_id = _encode_eval_items(records, tokenizer, max_length)
+    prefix = [cls_id] if cls_id is not None else []
+    suffix = [sep_id] if sep_id is not None else []
+    input_names = {inp.name for inp in session.get_inputs()}
+
+    jobs: list[tuple[int, tuple[int, int, int, int], list[int]]] = []
+    for rec_idx, item in enumerate(encoded):
+        for win in item["windows"]:
+            win_start, win_end, _, _ = win
+            seq = prefix + item["ids"][win_start:win_end] + suffix
+            jobs.append((rec_idx, win, seq))
+
+    stitched: list[Any] = [
+        np.zeros((len(item["ids"]), 3), dtype=np.float32) for item in encoded
+    ]
+
+    for start in range(0, len(jobs), eval_batch_size):
+        batch = jobs[start : start + eval_batch_size]
+        max_len = max(len(seq) for _, _, seq in batch)
+        bsz = len(batch)
+        input_ids = np.full((bsz, max_len), pad_id, dtype=np.int64)
+        attention_mask = np.zeros((bsz, max_len), dtype=np.int64)
+        for row, (_, _, seq) in enumerate(batch):
+            seq_len = len(seq)
+            input_ids[row, :seq_len] = np.asarray(seq, dtype=np.int64)
+            attention_mask[row, :seq_len] = 1
+
+        feeds: dict[str, Any] = {"input_ids": input_ids}
+        if "attention_mask" in input_names:
+            feeds["attention_mask"] = attention_mask
+        if "token_type_ids" in input_names:
+            feeds["token_type_ids"] = np.zeros_like(input_ids, dtype=np.int64)
+
+        logits_np = session.run(None, feeds)[0]
+        for row, (rec_idx, win, seq) in enumerate(batch):
+            win_start, win_end, trust_start, trust_end = win
+            content_logits = logits_np[row, len(prefix) : len(seq) - len(suffix)]
+            local_s = trust_start - win_start
+            local_e = trust_end - win_start
+            stitched[rec_idx][trust_start:trust_end] = content_logits[local_s:local_e]
+
+    return [(stitched[i], encoded[i]["offsets"]) for i in range(len(records))]
+
+
+def _export_fp32_onnx(
+    model: Any,
+    tokenizer: Any,
+    onnx_path: Path,
+    opset: int,
+) -> str:
+    import torch
+
+    class OnnxLogitsWrapper(torch.nn.Module):
+        def __init__(self, inner: torch.nn.Module) -> None:
+            super().__init__()
+            self.inner = inner
+
+        def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor) -> torch.Tensor:
+            return self.inner(input_ids=input_ids, attention_mask=attention_mask).logits
+
+    wrapper = OnnxLogitsWrapper(model).cpu().eval()
+    sample = tokenizer(
+        "Chunk Reader highlights one idea unit at a time.",
+        return_tensors="pt",
+        truncation=True,
+        max_length=64,
+    )
+    ids_cpu = sample["input_ids"].cpu().to(torch.int64)
+    mask_cpu = sample["attention_mask"].cpu().to(torch.int64)
+
+    export_sig = inspect.signature(torch.onnx.export).parameters
+    kwargs: dict[str, Any] = {
+        "input_names": ["input_ids", "attention_mask"],
+        "output_names": ["logits"],
+        "dynamic_axes": {
+            "input_ids": {0: "batch", 1: "seq_len"},
+            "attention_mask": {0: "batch", 1: "seq_len"},
+            "logits": {0: "batch", 1: "seq_len"},
+        },
+        "opset_version": opset,
+        "do_constant_folding": True,
+    }
+    if "dynamo" in export_sig:
+        kwargs["dynamo"] = False
+
+    try:
+        with torch.no_grad():
+            torch.onnx.export(wrapper, (ids_cpu, mask_cpu), str(onnx_path), **kwargs)
+        return "legacy_torchscript"
+    except Exception as legacy_err:
+        if "dynamo" not in export_sig:
+            raise
+        dynamo_kwargs: dict[str, Any] = {
+            "input_names": ["input_ids", "attention_mask"],
+            "output_names": ["logits"],
+            "opset_version": max(opset, 18),
+            "dynamo": True,
+        }
+        try:
+            batch_dim = torch.export.Dim("batch", min=1, max=64)
+            seq_dim = torch.export.Dim("seq_len", min=2, max=2048)
+            dynamo_kwargs["dynamic_shapes"] = {
+                "input_ids": {0: batch_dim, 1: seq_dim},
+                "attention_mask": {0: batch_dim, 1: seq_dim},
+            }
+        except Exception:
+            pass
+        with torch.no_grad():
+            torch.onnx.export(wrapper, (ids_cpu, mask_cpu), str(onnx_path), **dynamo_kwargs)
+        return f"dynamo_fallback_after:{type(legacy_err).__name__}"
+
+
+def _quantize_int8(fp32_path: Path, int8_path: Path) -> str:
+    from onnxruntime.quantization import QuantType, quantize_dynamic
+
+    try:
+        quantize_dynamic(
+            model_input=str(fp32_path),
+            model_output=str(int8_path),
+            weight_type=QuantType.QInt8,
+        )
+        return "default_dynamic_qint8"
+    except Exception as exc:
+        quantize_dynamic(
+            model_input=str(fp32_path),
+            model_output=str(int8_path),
+            weight_type=QuantType.QInt8,
+            op_types_to_quantize=["MatMul", "Gemm"],
+        )
+        return f"matmul_gemm_qint8_fallback_after:{type(exc).__name__}"
+
+
+def _get_peak_rss_mb() -> float | None:
+    try:
+        import resource
+
+        raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        if sys.platform == "darwin":
+            return round(raw / (1024.0 * 1024.0), 2)
+        return round(raw / 1024.0, 2)
+    except Exception:
+        pass
+    try:
+        import psutil
+
+        return round(psutil.Process(os.getpid()).memory_info().rss / (1024.0 * 1024.0), 2)
+    except Exception:
+        return None
+
+
+def _benchmark_onnx_cpu(
+    onnx_path: Path,
+    tokenizer: Any,
+    sample_texts: Sequence[str],
+    seq_lengths: Sequence[int] = (256, 512),
+    warmup_runs: int = 10,
+    timed_runs: int = 50,
+) -> dict[str, Any]:
+    import numpy as np
+    import onnxruntime as ort
+
+    t_load0 = time.perf_counter()
+    session = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+    load_ms = round((time.perf_counter() - t_load0) * 1000.0, 2)
+    input_names = {inp.name for inp in session.get_inputs()}
+
+    joined = " ".join(sample_texts) if sample_texts else "Chunk Reader highlights one idea unit at a time."
+    while len(joined) < 6000:
+        joined = joined + " " + joined
+
+    latencies: dict[str, Any] = {}
+    for target_len in seq_lengths:
+        enc = tokenizer(
+            joined,
+            return_tensors="np",
+            truncation=True,
+            max_length=target_len,
+            padding="max_length",
+        )
+        ids = enc["input_ids"].astype(np.int64)
+        mask = enc["attention_mask"].astype(np.int64)
+        feeds: dict[str, Any] = {"input_ids": ids}
+        if "attention_mask" in input_names:
+            feeds["attention_mask"] = mask
+        if "token_type_ids" in input_names:
+            feeds["token_type_ids"] = np.zeros_like(ids, dtype=np.int64)
+
+        for _ in range(warmup_runs):
+            session.run(None, feeds)
+
+        times_ms: list[float] = []
+        for _ in range(timed_runs):
+            t0 = time.perf_counter()
+            session.run(None, feeds)
+            times_ms.append((time.perf_counter() - t0) * 1000.0)
+
+        latencies[f"len_{target_len}"] = {
+            "actual_seq_len": int(ids.shape[1]),
+            "warmup_runs": warmup_runs,
+            "timed_runs": timed_runs,
+            "mean_ms": round(sum(times_ms) / len(times_ms), 3),
+            "p50_ms": round(_percentile(times_ms, 0.50), 3),
+            "p95_ms": round(_percentile(times_ms, 0.95), 3),
+        }
+
+    return {
+        "file_path": str(onnx_path),
+        "file_size_mb": round(onnx_path.stat().st_size / (1024.0 * 1024.0), 3),
+        "load_time_ms": load_ms,
+        "peak_rss_mb": _get_peak_rss_mb(),
+        "latencies": latencies,
+    }
+
+
+def _verify_pytorch_vs_onnx_parity(
+    model_cpu: Any,
+    onnx_session: Any,
+    tokenizer: Any,
+    val_records: Sequence[dict[str, Any]],
+    max_length: int,
+    num_samples: int = 16,
+) -> dict[str, Any]:
+    import numpy as np
+    import torch
+
+    probe_records = list(val_records[:num_samples])
+    input_names = {inp.name for inp in onnx_session.get_inputs()}
+    max_abs = 0.0
+    total_abs = 0.0
+    total_elems = 0
+    matched_tokens = 0
+    total_tokens = 0
+
+    model_cpu.eval()
+    for rec in probe_records:
+        enc = tokenizer(
+            rec["text"],
+            return_tensors="pt",
+            truncation=True,
+            max_length=max_length,
+        )
+        ids_pt = enc["input_ids"].to(torch.int64)
+        mask_pt = enc["attention_mask"].to(torch.int64)
+        with torch.no_grad():
+            pt_logits = model_cpu(input_ids=ids_pt, attention_mask=mask_pt).logits.numpy()
+
+        feeds: dict[str, Any] = {"input_ids": ids_pt.numpy().astype(np.int64)}
+        if "attention_mask" in input_names:
+            feeds["attention_mask"] = mask_pt.numpy().astype(np.int64)
+        if "token_type_ids" in input_names:
+            feeds["token_type_ids"] = np.zeros_like(feeds["input_ids"], dtype=np.int64)
+        ort_logits = onnx_session.run(None, feeds)[0]
+
+        diff = np.abs(pt_logits - ort_logits)
+        max_abs = max(max_abs, float(diff.max()))
+        total_abs += float(diff.sum())
+        total_elems += int(diff.size)
+
+        pt_arg = np.argmax(pt_logits, axis=-1)
+        ort_arg = np.argmax(ort_logits, axis=-1)
+        matched_tokens += int((pt_arg == ort_arg).sum())
+        total_tokens += int(pt_arg.size)
+
+    return {
+        "num_samples": len(probe_records),
+        "max_abs_diff": round(max_abs, 8),
+        "mean_abs_diff": round(total_abs / total_elems, 8) if total_elems else 0.0,
+        "argmax_match_rate": round(matched_tokens / total_tokens, 6) if total_tokens else 1.0,
+    }
+
+
+def _parse_class_weights(raw: str) -> list[float]:
+    parts = [p.strip() for p in raw.split(",") if p.strip()]
+    if len(parts) != 3:
+        raise ValueError(f"--class-weights must specify 3 floats, got: {raw!r}")
+    weights = [float(p) for p in parts]
+    if any(w <= 0 for w in weights):
+        raise ValueError(f"--class-weights must all be > 0, got: {weights}")
+    return weights
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Train, evaluate, calibrate, and optionally export/quantize multilingual idea-unit chunker."
+    )
+    parser.add_argument("--model", required=True, help="HF model name or local path.")
+    parser.add_argument("--train", required=True, help="Path to train.jsonl.")
+    parser.add_argument("--val", required=True, help="Path to val.jsonl.")
+    parser.add_argument("--test", required=True, help="Path to test.jsonl.")
+    parser.add_argument("--golden", default=None, help="Optional path to golden.jsonl (Tier 1 seeds).")
+    parser.add_argument("--output-dir", required=True, help="Output directory for artifacts and reports.")
+    parser.add_argument("--max-length", type=int, default=512)
+    parser.add_argument("--epochs", type=int, default=5)
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--eval-batch-size", type=int, default=32)
+    parser.add_argument("--grad-accum", type=int, default=2)
+    parser.add_argument("--lr", type=float, default=3e-5)
+    parser.add_argument("--weight-decay", type=float, default=0.01)
+    parser.add_argument("--warmup-ratio", type=float, default=0.1)
+    parser.add_argument("--grad-clip", type=float, default=1.0)
+    parser.add_argument("--class-weights", default="1.0,2.5,3.5")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--export-onnx", action="store_true")
+    parser.add_argument("--opset", type=int, default=17)
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    class_weights = _parse_class_weights(args.class_weights)
+
+    import torch
+    from torch.utils.data import DataLoader
+    from transformers import AutoTokenizer, get_linear_schedule_with_warmup
+
+    run_started = time.perf_counter()
+    _seed_everything(args.seed)
+
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    best_model_dir = output_dir / "best_model"
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    precision = _detect_precision(device)
+    gpu_name = torch.cuda.get_device_name(0) if device.type == "cuda" else "cpu"
+    print(
+        f"Device: {gpu_name} | Precision: {precision['mode']} | Model: {args.model}",
+        flush=True,
+    )
+
+    train_records = read_jsonl(args.train)
+    val_records = read_jsonl(args.val)
+    test_records = read_jsonl(args.test)
+    golden_records = read_jsonl(args.golden) if args.golden else []
+
+    try:
+        tokenizer = AutoTokenizer.from_pretrained(args.model, use_fast=True)
+    except Exception:
+        if "Multilingual-MiniLM-L12-H384" in args.model:
+            tokenizer = AutoTokenizer.from_pretrained("FacebookAI/xlm-roberta-base", use_fast=True)
+        else:
+            raise
+    if not getattr(tokenizer, "is_fast", False):
+        raise RuntimeError(f"{args.model} requires a fast tokenizer for offset_mapping")
+    cls_id, sep_id, pad_id = _resolve_special_ids(tokenizer)
+
+    # Disable torch.compile / FlashAttn on pre-Ampere GPUs (e.g. Colab T4 sm_75) to avoid ModernBERT kernel crashes.
+    force_eager_train = device.type != "cuda" or precision["sm_major"] < 8
+    model = _load_model(args.model, force_eager=force_eager_train).to(device)
+
+    train_items = _build_train_dataset(train_records, tokenizer, args.max_length)
+
+    def collate_train(batch: list[dict[str, list[int]]]) -> dict[str, torch.Tensor]:
+        max_len = max(len(x["input_ids"]) for x in batch)
+        bsz = len(batch)
+        input_ids = torch.full((bsz, max_len), pad_id, dtype=torch.long)
+        attention_mask = torch.zeros((bsz, max_len), dtype=torch.long)
+        labels = torch.full((bsz, max_len), -100, dtype=torch.long)
+        for i, item in enumerate(batch):
+            L = len(item["input_ids"])
+            input_ids[i, :L] = torch.tensor(item["input_ids"], dtype=torch.long)
+            attention_mask[i, :L] = torch.tensor(item["attention_mask"], dtype=torch.long)
+            labels[i, :L] = torch.tensor(item["labels"], dtype=torch.long)
+        return {"input_ids": input_ids, "attention_mask": attention_mask, "labels": labels}
+
+    train_loader = DataLoader(
+        train_items,
+        batch_size=args.batch_size,
+        shuffle=True,
+        collate_fn=collate_train,
+    )
+
+    no_decay = ("bias", "LayerNorm.weight", "layer_norm.weight", "norm.weight")
+    grouped_params = [
+        {
+            "params": [
+                p for n, p in model.named_parameters()
+                if p.requires_grad and not any(nd in n for nd in no_decay)
+            ],
+            "weight_decay": args.weight_decay,
+        },
+        {
+            "params": [
+                p for n, p in model.named_parameters()
+                if p.requires_grad and any(nd in n for nd in no_decay)
+            ],
+            "weight_decay": 0.0,
+        },
+    ]
+    optimizer = torch.optim.AdamW(grouped_params, lr=args.lr)
+    steps_per_epoch = max(1, math.ceil(len(train_loader) / args.grad_accum))
+    total_steps = steps_per_epoch * args.epochs
+    warmup_steps = int(total_steps * args.warmup_ratio)
+    scheduler = get_linear_schedule_with_warmup(
+        optimizer,
+        num_warmup_steps=warmup_steps,
+        num_training_steps=total_steps,
+    )
+
+    weights_tensor = torch.tensor(class_weights, dtype=torch.float32, device=device)
+    loss_fn = torch.nn.CrossEntropyLoss(weight=weights_tensor, ignore_index=-100)
+    try:
+        scaler = torch.amp.GradScaler("cuda", enabled=precision["use_scaler"])
+    except (AttributeError, TypeError):
+        scaler = torch.cuda.amp.GradScaler(enabled=precision["use_scaler"])
+
+    best_val_macro = -1.0
+    best_epoch = 0
+    history: list[dict[str, Any]] = []
+
+    for epoch in range(1, args.epochs + 1):
+        t_ep = time.perf_counter()
+        model.train()
+        optimizer.zero_grad(set_to_none=True)
+        running_loss = 0.0
+        step_count = 0
+
+        for batch_idx, batch in enumerate(train_loader, start=1):
+            ids = batch["input_ids"].to(device, non_blocking=True)
+            mask = batch["attention_mask"].to(device, non_blocking=True)
+            lbls = batch["labels"].to(device, non_blocking=True)
+
+            if precision["amp_dtype"] is not None and device.type == "cuda":
+                with torch.amp.autocast(device_type="cuda", dtype=precision["amp_dtype"]):
+                    logits = model(input_ids=ids, attention_mask=mask).logits
+                    raw_loss = loss_fn(logits.float().view(-1, 3), lbls.view(-1))
+            else:
+                logits = model(input_ids=ids, attention_mask=mask).logits
+                raw_loss = loss_fn(logits.float().view(-1, 3), lbls.view(-1))
+
+            loss = raw_loss / args.grad_accum
+            if precision["use_scaler"]:
+                scaler.scale(loss).backward()
+            else:
+                loss.backward()
+
+            running_loss += float(raw_loss.item())
+            step_count += 1
+
+            is_update = (batch_idx % args.grad_accum == 0) or (batch_idx == len(train_loader))
+            if is_update:
+                if precision["use_scaler"]:
+                    scaler.unscale_(optimizer)
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
+                    scaler.step(optimizer)
+                    scaler.update()
+                else:
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
+                    optimizer.step()
+                scheduler.step()
+                optimizer.zero_grad(set_to_none=True)
+
+        avg_train_loss = round(running_loss / max(1, step_count), 6)
+        val_logits, val_loss = predict_logits_pytorch(
+            model,
+            tokenizer,
+            val_records,
+            device,
+            precision["amp_dtype"],
+            args.max_length,
+            args.eval_batch_size,
+            class_weights_tensor=weights_tensor,
+        )
+        val_preds = decode_from_logits(val_records, val_logits)
+        val_eval = evaluate_predictions(val_records, val_preds)
+        val_ov = val_eval["overall"]
+        val_macro = float(val_ov["macro_f1"])
+
+        epoch_entry = {
+            "epoch": epoch,
+            "train_loss": avg_train_loss,
+            "val_loss": val_loss,
+            "val_unlabeled_f1": val_ov["unlabeled"]["f1"],
+            "val_level_1_f1": val_ov["level_1"]["f1"],
+            "val_level_2_f1": val_ov["level_2"]["f1"],
+            "val_macro_f1": val_macro,
+            "val_hard_violation_rate": val_ov["hard_violation_rate"],
+            "elapsed_sec": round(time.perf_counter() - t_ep, 2),
+        }
+        history.append(epoch_entry)
+        print(
+            f"Epoch {epoch}/{args.epochs} | train_loss={avg_train_loss:.4f} "
+            f"| val_loss={val_loss:.4f} | val_unlab_f1={val_ov['unlabeled']['f1']:.4f} "
+            f"| val_L1={val_ov['level_1']['f1']:.4f} | val_L2={val_ov['level_2']['f1']:.4f} "
+            f"| val_macro_f1={val_macro:.4f}",
+            flush=True,
+        )
+
+        if val_macro > best_val_macro:
+            best_val_macro = val_macro
+            best_epoch = epoch
+            best_model_dir.mkdir(parents=True, exist_ok=True)
+            model.save_pretrained(str(best_model_dir))
+            tokenizer.save_pretrained(str(best_model_dir))
+
+    # Reload best checkpoint for calibration and final evaluations.
+    best_model = _load_model(str(best_model_dir), force_eager=force_eager_train).to(device)
+    val_logits_best, val_loss_best = predict_logits_pytorch(
+        best_model,
+        tokenizer,
+        val_records,
+        device,
+        precision["amp_dtype"],
+        args.max_length,
+        args.eval_batch_size,
+        class_weights_tensor=weights_tensor,
+    )
+    calibration = tune_label_biases(val_records, val_logits_best)
+    tuned_biases = calibration["label_biases"]
+    print(
+        f"Best epoch={best_epoch} | val_macro_f1 raw={calibration['val_macro_f1_raw']:.4f} "
+        f"-> tuned={calibration['val_macro_f1_tuned']:.4f} | biases={tuned_biases}",
+        flush=True,
+    )
+
+    # Save tokenizer + inference_config.json at output_dir root for OnnxChunker.
+    tokenizer.save_pretrained(str(output_dir))
+    inference_config: dict[str, Any] = {
+        "model_name": args.model,
+        "max_length": args.max_length,
+        "id2label": {str(k): v for k, v in ID2LABEL.items()},
+        "label2id": LABEL2ID,
+        "label_biases": tuned_biases,
+        "temperature": calibration["temperature"],
+        "cls_token_id": cls_id,
+        "sep_token_id": sep_id,
+        "pad_token_id": pad_id,
+        "window": args.max_length,
+        "stride": 256,
+        "margin": 64,
+    }
+    (output_dir / "inference_config.json").write_text(
+        json.dumps(inference_config, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    test_logits, _ = predict_logits_pytorch(
+        best_model,
+        tokenizer,
+        test_records,
+        device,
+        precision["amp_dtype"],
+        args.max_length,
+        args.eval_batch_size,
+    )
+    test_eval_raw = evaluate_predictions(test_records, decode_from_logits(test_records, test_logits))
+    test_eval_tuned = evaluate_predictions(
+        test_records, decode_from_logits(test_records, test_logits, tuned_biases)
+    )
+
+    golden_eval: dict[str, Any] | None = None
+    if golden_records:
+        golden_logits, _ = predict_logits_pytorch(
+            best_model,
+            tokenizer,
+            golden_records,
+            device,
+            precision["amp_dtype"],
+            args.max_length,
+            args.eval_batch_size,
+        )
+        golden_eval = evaluate_predictions(
+            golden_records, decode_from_logits(golden_records, golden_logits, tuned_biases)
+        )
+
+    # Counterfactual comma-stripped test evaluation.
+    stripped_records: list[dict[str, Any]] = []
+    modified_indices: list[int] = []
+    total_commas_removed = 0
+    for idx, rec in enumerate(test_records):
+        stripped_rec, n_removed = strip_all_non_numeric_commas(rec)
+        stripped_records.append(stripped_rec)
+        if n_removed > 0:
+            modified_indices.append(idx)
+            total_commas_removed += n_removed
+
+    stripped_logits, _ = predict_logits_pytorch(
+        best_model,
+        tokenizer,
+        stripped_records,
+        device,
+        precision["amp_dtype"],
+        args.max_length,
+        args.eval_batch_size,
+    )
+    stripped_preds = decode_from_logits(stripped_records, stripped_logits, tuned_biases)
+    stripped_eval_all = evaluate_predictions(stripped_records, stripped_preds)
+
+    orig_preds_tuned = decode_from_logits(test_records, test_logits, tuned_biases)
+    mod_orig_eval = evaluate_predictions(
+        [test_records[i] for i in modified_indices],
+        [orig_preds_tuned[i] for i in modified_indices],
+    )
+    mod_stripped_eval = evaluate_predictions(
+        [stripped_records[i] for i in modified_indices],
+        [stripped_preds[i] for i in modified_indices],
+    )
+    counterfactual_report = {
+        "total_records": len(test_records),
+        "modified_records": len(modified_indices),
+        "total_commas_removed": total_commas_removed,
+        "all_test_original_macro_f1": test_eval_tuned["overall"]["macro_f1"],
+        "all_test_stripped_macro_f1": stripped_eval_all["overall"]["macro_f1"],
+        "all_test_macro_f1_delta": round(
+            float(stripped_eval_all["overall"]["macro_f1"])
+            - float(test_eval_tuned["overall"]["macro_f1"]),
+            6,
+        ),
+        "modified_subset_original_macro_f1": mod_orig_eval["overall"]["macro_f1"],
+        "modified_subset_stripped_macro_f1": mod_stripped_eval["overall"]["macro_f1"],
+        "modified_subset_macro_f1_delta": round(
+            float(mod_stripped_eval["overall"]["macro_f1"])
+            - float(mod_orig_eval["overall"]["macro_f1"]),
+            6,
+        ),
+        "stripped_all_eval": stripped_eval_all,
+    }
+
+    onnx_report: dict[str, Any] | None = None
+    if args.export_onnx:
+        import onnxruntime as ort
+
+        print("\n=== Exporting FP32 ONNX & Quantizing INT8 ===", flush=True)
+        model_cpu = _load_model(str(best_model_dir), force_eager=True).cpu().eval()
+        fp32_path = output_dir / "model_fp32.onnx"
+        int8_path = output_dir / "model_int8.onnx"
+
+        export_mode = _export_fp32_onnx(model_cpu, tokenizer, fp32_path, opset=args.opset)
+        quant_mode = _quantize_int8(fp32_path, int8_path)
+
+        sess_fp32 = ort.InferenceSession(str(fp32_path), providers=["CPUExecutionProvider"])
+        sess_int8 = ort.InferenceSession(str(int8_path), providers=["CPUExecutionProvider"])
+
+        parity_report = _verify_pytorch_vs_onnx_parity(
+            model_cpu, sess_fp32, tokenizer, val_records, args.max_length
+        )
+        print(f"PyTorch vs ONNX FP32 parity: {parity_report}", flush=True)
+
+        fp32_test_logits = predict_logits_onnx(sess_fp32, tokenizer, test_records, args.max_length)
+        int8_test_logits = predict_logits_onnx(sess_int8, tokenizer, test_records, args.max_length)
+
+        fp32_test_eval = evaluate_predictions(
+            test_records, decode_from_logits(test_records, fp32_test_logits, tuned_biases)
+        )
+        int8_test_eval = evaluate_predictions(
+            test_records, decode_from_logits(test_records, int8_test_logits, tuned_biases)
+        )
+
+        sample_texts = [r["text"] for r in test_records[:8]]
+        bench_fp32 = _benchmark_onnx_cpu(fp32_path, tokenizer, sample_texts)
+        bench_int8 = _benchmark_onnx_cpu(int8_path, tokenizer, sample_texts)
+
+        pt_macro = float(test_eval_tuned["overall"]["macro_f1"])
+        fp32_macro = float(fp32_test_eval["overall"]["macro_f1"])
+        int8_macro = float(int8_test_eval["overall"]["macro_f1"])
+        onnx_report = {
+            "export_mode": export_mode,
+            "quant_mode": quant_mode,
+            "opset": args.opset,
+            "pytorch_vs_onnx_fp32_parity": parity_report,
+            "test_eval_onnx_fp32": fp32_test_eval,
+            "test_eval_onnx_int8": int8_test_eval,
+            "macro_f1_comparison": {
+                "pytorch": pt_macro,
+                "onnx_fp32": fp32_macro,
+                "onnx_int8": int8_macro,
+                "fp32_vs_pytorch_delta": round(fp32_macro - pt_macro, 6),
+                "int8_vs_fp32_delta": round(int8_macro - fp32_macro, 6),
+                "int8_vs_pytorch_delta": round(int8_macro - pt_macro, 6),
+            },
+            "benchmark_cpu": {
+                "fp32": bench_fp32,
+                "int8": bench_int8,
+                "size_compression_ratio": round(
+                    bench_fp32["file_size_mb"] / max(bench_int8["file_size_mb"], 1e-6), 3
+                ),
+            },
+        }
+        inference_config["onnx_fp32"] = fp32_path.name
+        inference_config["onnx_int8"] = int8_path.name
+        (output_dir / "inference_config.json").write_text(
+            json.dumps(inference_config, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+    eval_report: dict[str, Any] = {
+        "config": {
+            "model": args.model,
+            "train_path": args.train,
+            "val_path": args.val,
+            "test_path": args.test,
+            "golden_path": args.golden,
+            "max_length": args.max_length,
+            "epochs": args.epochs,
+            "batch_size": args.batch_size,
+            "grad_accum": args.grad_accum,
+            "effective_batch_size": args.batch_size * args.grad_accum,
+            "lr": args.lr,
+            "weight_decay": args.weight_decay,
+            "warmup_ratio": args.warmup_ratio,
+            "class_weights": class_weights,
+            "seed": args.seed,
+            "device": gpu_name,
+            "precision": precision["mode"],
+        },
+        "dataset_sizes": {
+            "train": len(train_records),
+            "val": len(val_records),
+            "test": len(test_records),
+            "golden": len(golden_records),
+        },
+        "training": {
+            "best_epoch": best_epoch,
+            "best_val_macro_f1": best_val_macro,
+            "best_val_loss": val_loss_best,
+            "history": history,
+        },
+        "calibration": calibration,
+        "val_eval_tuned": evaluate_predictions(
+            val_records, decode_from_logits(val_records, val_logits_best, tuned_biases)
+        ),
+        "test_eval_raw": test_eval_raw,
+        "test_eval": test_eval_tuned,
+        "golden_eval": golden_eval,
+        "counterfactual_comma_stripped_test": counterfactual_report,
+        "onnx": onnx_report,
+        "total_elapsed_sec": round(time.perf_counter() - run_started, 2),
+    }
+
+    report_path = output_dir / "eval_report.json"
+    report_path.write_text(
+        json.dumps(eval_report, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    print(f"\nSaved complete evaluation report to {report_path}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

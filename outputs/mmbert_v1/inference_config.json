@@ -1,0 +1,28 @@
+{
+  "model_name": "jhu-clsp/mmBERT-small",
+  "max_length": 512,
+  "id2label": {
+    "0": "O",
+    "1": "B_L1",
+    "2": "B_L2"
+  },
+  "label2id": {
+    "O": 0,
+    "B_L1": 1,
+    "B_L2": 2
+  },
+  "label_biases": [
+    0.0,
+    -0.25,
+    -0.4
+  ],
+  "temperature": 1.0,
+  "cls_token_id": 2,
+  "sep_token_id": 1,
+  "pad_token_id": 0,
+  "window": 512,
+  "stride": 256,
+  "margin": 64,
+  "onnx_fp32": "model_fp32.onnx",
+  "onnx_int8": "model_int8.onnx"
+}

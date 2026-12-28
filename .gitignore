@@ -1,0 +1,39 @@
+# Pre-research notes and local Chinese drafts
+docs/00-research-readme.md
+docs/01-research-landscape.md
+docs/02-first-training-playbook-colab-cli.md
+docs/03-training-and-runtime-guide.md
+docs/04-interpretability-research.md
+docs/05-v1-training-report-and-lessons.md
+integrations/chunk-reader/chunk_reader_implementation_plan.md
+
+# Heavy model weights, checkpoints, and large tokenizer blobs (>10 MB)
+outputs/**/*.onnx
+outputs/**/best_model/
+outputs/**/tokenizer.json
+
+# Intermediate raw corpus, raw LLM API trace logs, and personal review glosses
+data/raw_corpus.jsonl
+data/selected_1350.jsonl
+data/audit_90.jsonl
+data/teacher_b_1350.jsonl
+data/teacher_b_1350_raw.jsonl
+phase1/tier1_seed_helium.jsonl
+phase1/tier1_seed_teacher_b.jsonl
+phase1/tier1_seed_teacher_b_raw.jsonl
+outputs/tier2_gloss_review.md
+
+# Python artifacts
+.venv*/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.egg-info/
+
+# Node and browser extension build artifacts
+integrations/chunk-reader/node_modules/
+integrations/chunk-reader/dist/
+
+# OS files
+.DS_Store
+Thumbs.db

@@ -1,0 +1,87 @@
+{
+  "teacher_b_valid": 1337,
+  "splits_raw": {
+    "train": 1116,
+    "val": 108,
+    "test": 113
+  },
+  "splits_docs": {
+    "train": 319,
+    "val": 36,
+    "test": 36
+  },
+  "train_packed_plus_single": 1347,
+  "val_count": 108,
+  "test_count": 113,
+  "validation_failures_after_pack_aug": {
+    "train": 0,
+    "val": 0,
+    "test": 0
+  },
+  "train_summary": {
+    "count": 1347,
+    "total_chunks": 24142,
+    "total_breaks": 22795,
+    "chunk_len_chars": {
+      "mean": 21.155,
+      "median": 20.0,
+      "p95": 42.0
+    },
+    "chunk_len_words": {
+      "mean": 3.326,
+      "median": 3.0,
+      "p95": 6.0
+    },
+    "level_counts": {
+      "level_1": 15623,
+      "level_2": 7172
+    },
+    "level_1_ratio": 0.6854,
+    "level_2_ratio": 0.3146,
+    "non_sentence_punct_level_2_share": 0.5855
+  },
+  "val_summary": {
+    "count": 108,
+    "total_chunks": 1566,
+    "total_breaks": 1458,
+    "chunk_len_chars": {
+      "mean": 21.782,
+      "median": 20.0,
+      "p95": 43.0
+    },
+    "chunk_len_words": {
+      "mean": 3.367,
+      "median": 3.0,
+      "p95": 7.0
+    },
+    "level_counts": {
+      "level_1": 1027,
+      "level_2": 431
+    },
+    "level_1_ratio": 0.7044,
+    "level_2_ratio": 0.2956,
+    "non_sentence_punct_level_2_share": 0.594
+  },
+  "test_summary": {
+    "count": 113,
+    "total_chunks": 1677,
+    "total_breaks": 1564,
+    "chunk_len_chars": {
+      "mean": 22.438,
+      "median": 21.0,
+      "p95": 43.0
+    },
+    "chunk_len_words": {
+      "mean": 3.559,
+      "median": 3.0,
+      "p95": 7.0
+    },
+    "level_counts": {
+      "level_1": 1062,
+      "level_2": 502
+    },
+    "level_1_ratio": 0.679,
+    "level_2_ratio": 0.321,
+    "non_sentence_punct_level_2_share": 0.6434
+  }
+}

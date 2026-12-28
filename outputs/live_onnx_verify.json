@@ -1,0 +1,241 @@
+{
+  "mmbert_per_channel_int8": {
+    "size_mb": 135.49,
+    "macro_f1": 0.731637,
+    "unlabeled_f1": 0.841751,
+    "level_1_f1": 0.686217,
+    "level_2_f1": 0.777056,
+    "hard_violation_rate": 0.486726
+  },
+  "minilm_int8_onnx_chunker": {
+    "macro_f1": 0.826562,
+    "unlabeled_f1": 0.869721,
+    "level_1_f1": 0.772955,
+    "level_2_f1": 0.88017,
+    "hard_violation_rate": 0.026549
+  },
+  "demos": {
+    "en": {
+      "chunks": [
+        "Chunk Reader 😀",
+        "highlights one idea unit",
+        "at a time",
+        "with the CSS Custom Highlight API,",
+        "so pages keep",
+        "their original DOM and layout."
+      ],
+      "breaks": [
+        {
+          "char_idx": 14,
+          "level": 1
+        },
+        {
+          "char_idx": 39,
+          "level": 1
+        },
+        {
+          "char_idx": 49,
+          "level": 1
+        },
+        {
+          "char_idx": 84,
+          "level": 2
+        },
+        {
+          "char_idx": 98,
+          "level": 1
+        }
+      ],
+      "utf16_spans_sample": [
+        {
+          "start": 0,
+          "end": 14,
+          "start_utf16": 0,
+          "end_utf16": 15,
+          "text": "Chunk Reader 😀",
+          "end_level": 1
+        },
+        {
+          "start": 15,
+          "end": 39,
+          "start_utf16": 16,
+          "end_utf16": 40,
+          "text": "highlights one idea unit",
+          "end_level": 1
+        },
+        {
+          "start": 40,
+          "end": 49,
+          "start_utf16": 41,
+          "end_utf16": 50,
+          "text": "at a time",
+          "end_level": 1
+        }
+      ]
+    },
+    "ja": {
+      "chunks": [
+        "今日は",
+        "図書館で",
+        "とても面白い本を見つけましたが、",
+        "時間が足りなかったので",
+        "明日また読みに行くつもりです。"
+      ],
+      "breaks": [
+        {
+          "char_idx": 3,
+          "level": 1
+        },
+        {
+          "char_idx": 7,
+          "level": 1
+        },
+        {
+          "char_idx": 23,
+          "level": 2
+        },
+        {
+          "char_idx": 34,
+          "level": 2
+        }
+      ],
+      "utf16_spans_sample": [
+        {
+          "start": 0,
+          "end": 3,
+          "start_utf16": 0,
+          "end_utf16": 3,
+          "text": "今日は",
+          "end_level": 1
+        },
+        {
+          "start": 3,
+          "end": 7,
+          "start_utf16": 3,
+          "end_utf16": 7,
+          "text": "図書館で",
+          "end_level": 1
+        },
+        {
+          "start": 7,
+          "end": 23,
+          "start_utf16": 7,
+          "end_utf16": 23,
+          "text": "とても面白い本を見つけましたが、",
+          "end_level": 2
+        }
+      ]
+    },
+    "zh": {
+      "chunks": [
+        "我们昨天晚上",
+        "在图书馆里",
+        "看了一本",
+        "关于多语言自然语言处理的书，",
+        "虽然内容很深奥",
+        "但非常有启发。"
+      ],
+      "breaks": [
+        {
+          "char_idx": 6,
+          "level": 1
+        },
+        {
+          "char_idx": 11,
+          "level": 1
+        },
+        {
+          "char_idx": 15,
+          "level": 1
+        },
+        {
+          "char_idx": 29,
+          "level": 2
+        },
+        {
+          "char_idx": 36,
+          "level": 1
+        }
+      ],
+      "utf16_spans_sample": [
+        {
+          "start": 0,
+          "end": 6,
+          "start_utf16": 0,
+          "end_utf16": 6,
+          "text": "我们昨天晚上",
+          "end_level": 1
+        },
+        {
+          "start": 6,
+          "end": 11,
+          "start_utf16": 6,
+          "end_utf16": 11,
+          "text": "在图书馆里",
+          "end_level": 1
+        },
+        {
+          "start": 11,
+          "end": 15,
+          "start_utf16": 11,
+          "end_utf16": 15,
+          "text": "看了一本",
+          "end_level": 1
+        }
+      ]
+    },
+    "ko": {
+      "chunks": [
+        "어제 도서관에서",
+        "흥미로운 책을 읽었는데",
+        "시간이 부족해서",
+        "내일 다시 가려고 합니다."
+      ],
+      "breaks": [
+        {
+          "char_idx": 8,
+          "level": 1
+        },
+        {
+          "char_idx": 21,
+          "level": 2
+        },
+        {
+          "char_idx": 30,
+          "level": 1
+        }
+      ],
+      "utf16_spans_sample": [
+        {
+          "start": 0,
+          "end": 8,
+          "start_utf16": 0,
+          "end_utf16": 8,
+          "text": "어제 도서관에서",
+          "end_level": 1
+        },
+        {
+          "start": 9,
+          "end": 21,
+          "start_utf16": 9,
+          "end_utf16": 21,
+          "text": "흥미로운 책을 읽었는데",
+          "end_level": 2
+        },
+        {
+          "start": 22,
+          "end": 30,
+          "start_utf16": 22,
+          "end_utf16": 30,
+          "text": "시간이 부족해서",
+          "end_level": 1
+        }
+      ]
+    }
+  },
+  "long_en_sliding_window": {
+    "chars": 4089,
+    "chunks": 152,
+    "utf16_end": 4089
+  }
+}

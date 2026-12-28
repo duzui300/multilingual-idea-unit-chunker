@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chunk Reader Settings</title>
+    <link rel="stylesheet" href="./popup.css" />
+  </head>
+  <body>
+    <main class="app">
+      <header class="app-header">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 40 40" width="38" height="38" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <linearGradient id="cr-bg" x1="2" y1="2" x2="38" y2="38" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#221C4C" />
+                  <stop offset="100%" stop-color="#453594" />
+                </linearGradient>
+                <linearGradient id="cr-amber" x1="11" y1="17" x2="29" y2="23" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#FFEC9E" />
+                  <stop offset="100%" stop-color="#FFC642" />
+                </linearGradient>
+              </defs>
+              <rect width="40" height="40" rx="11" fill="url(#cr-bg)" />
+              <rect x="7.6" y="8.2" width="10.4" height="3.6" rx="1.8" fill="#E2E0FF" fill-opacity="0.38" />
+              <rect x="20.4" y="8.2" width="12" height="3.6" rx="1.8" fill="#E2E0FF" fill-opacity="0.38" />
+              <rect x="10.6" y="16.8" width="18.8" height="6.4" rx="2.9" fill="url(#cr-amber)" />
+              <path d="M9.8 15.2H6.6C6.1 15.2 5.7 15.6 5.7 16.1V23.9C5.7 24.4 6.1 24.8 6.6 24.8H9.8" stroke="#FFFCF5" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M30.2 15.2H33.4C33.9 15.2 34.3 15.6 34.3 16.1V23.9C34.3 24.4 33.9 24.8 33.4 24.8H30.2" stroke="#FFFCF5" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+              <rect x="7.6" y="28.2" width="14" height="3.6" rx="1.8" fill="#E2E0FF" fill-opacity="0.38" />
+              <rect x="24" y="28.2" width="8.4" height="3.6" rx="1.8" fill="#E2E0FF" fill-opacity="0.38" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <h1>Chunk Reader</h1>
+            <p>Read in meaning units across 9 languages</p>
+          </div>
+        </div>
+        <label class="switch" title="Enable or disable chunk highlighting">
+          <input id="enabled" type="checkbox" aria-label="Enable Chunk Reader" />
+          <span class="switch-track"><span class="switch-thumb"></span></span>
+        </label>
+      </header>
+
+      <div id="site-bar" class="site-bar" hidden>
+        <div class="site-info">
+          <span id="site-dot" class="site-dot" aria-hidden="true"></span>
+          <span id="site-label" class="site-label">Active on site</span>
+        </div>
+        <button id="toggle-site" type="button" class="site-btn">Pause site</button>
+      </div>
+
+      <section class="card">
+        <h2>Chunking engine</h2>
+        <div class="engine-list">
+          <label class="engine-option">
+            <input type="radio" name="engine" value="local-onnx" />
+            <span class="engine-body">
+              <span class="engine-title">Local Chunk Model (ONNX) <span class="tag">ONNX</span></span>
+              <span class="engine-desc">Local 9-language ONNX server with automatic local-rule fallback.</span>
+            </span>
+          </label>
+          <label class="engine-option">
+            <input type="radio" name="engine" value="local-rule" />
+            <span class="engine-body">
+              <span class="engine-title">Local rules <span class="tag">Offline</span></span>
+              <span class="engine-desc">compromise.js syntax + phrase rules. Instant and private.</span>
+            </span>
+          </label>
+          <label class="engine-option">
+            <input type="radio" name="engine" value="openai-compatible" />
+            <span class="engine-body">
+              <span class="engine-title">Custom AI <span class="tag">API</span></span>
+              <span class="engine-desc">Any OpenAI-compatible endpoint, with cached requests.</span>
+            </span>
+          </label>
+          <label class="engine-option is-disabled" aria-disabled="true">
+            <input type="radio" name="engine" value="spacy" disabled />
+            <span class="engine-body">
+              <span class="engine-title">spaCy syntax <span class="tag">Soon</span></span>
+              <span class="engine-desc">Dependency-parse engine slot reserved for a future release.</span>
+            </span>
+          </label>
+        </div>
+
+        <div id="onnx-panel" class="engine-panel" hidden>
+          <label class="field">
+            <span class="field-label">Endpoint URL</span>
+            <input
+              id="onnx-base-url"
+              type="url"
+              spellcheck="false"
+              autocomplete="off"
+              placeholder="http://127.0.0.1:8765"
+            />
+          </label>
+          <label class="field">
+            <span class="field-label">Level mode</span>
+            <select id="onnx-level-mode">
+              <option value="auto">Auto (S/M=Fine, L=Coarse)</option>
+              <option value="fine">Fine (1+2)</option>
+              <option value="coarse">Coarse (2 only)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">Language</span>
+            <select id="onnx-lang">
+              <option value="auto">Auto Detect</option>
+              <option value="en">English (en)</option>
+              <option value="es">Spanish (es)</option>
+              <option value="fr">French (fr)</option>
+              <option value="ja">Japanese (ja)</option>
+              <option value="ko">Korean (ko)</option>
+              <option value="de">German (de)</option>
+              <option value="zh">Chinese (zh)</option>
+              <option value="it">Italian (it)</option>
+              <option value="pt">Portuguese (pt)</option>
+            </select>
+          </label>
+          <p class="hint">
+            Connects to your local ONNX server on loopback (e.g. <code>http://127.0.0.1:8765</code>).
+            Falls back to local rules automatically if stopped.
+          </p>
+          <button id="test-onnx-server" type="button" class="button secondary">
+            Test Server
+          </button>
+          <p id="onnx-test-result" class="test-result" role="status" aria-live="polite"></p>
+        </div>
+
+        <div id="openai-panel" class="engine-panel" hidden>
+          <label class="field">
+            <span class="field-label">API Base URL</span>
+            <input
+              id="base-url"
+              type="url"
+              spellcheck="false"
+              autocomplete="off"
+              placeholder="https://api.openai.com/v1"
+            />
+          </label>
+          <label class="field">
+            <span class="field-label">API Key</span>
+            <span class="secret-field">
+              <input
+                id="api-key"
+                type="password"
+                spellcheck="false"
+                autocomplete="off"
+                placeholder="sk-..."
+              />
+              <button id="toggle-key" type="button" class="text-button" aria-pressed="false">
+                Show
+              </button>
+            </span>
+          </label>
+          <label class="field">
+            <span class="field-label">Model</span>
+            <input
+              id="model"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              placeholder="gpt-4o-mini"
+            />
+          </label>
+          <label class="field">
+            <span class="field-label">Request timeout (ms)</span>
+            <input
+              id="timeout-ms"
+              type="number"
+              min="1000"
+              max="30000"
+              step="1000"
+              placeholder="8000"
+            />
+          </label>
+          <p class="hint">
+            Works with OpenAI, DeepSeek, Ollama, LM Studio, SiliconFlow, and similar endpoints.
+            The key is stored only in <code>chrome.storage.local</code>.
+          </p>
+          <button id="test-connection" type="button" class="button secondary">
+            Test connection
+          </button>
+          <p id="test-result" class="test-result" role="status" aria-live="polite"></p>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Granularity</h2>
+        <div class="segmented" role="radiogroup" aria-label="Chunk granularity">
+          <label>
+            <input type="radio" name="granularity" value="short" />
+            <span>Short<small>2–4 words</small></span>
+          </label>
+          <label>
+            <input type="radio" name="granularity" value="standard" />
+            <span>Standard<small>4–7 words</small></span>
+          </label>
+          <label>
+            <input type="radio" name="granularity" value="long" />
+            <span>Long<small>7–12 words</small></span>
+          </label>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="row">
+          <h2>Reading speed</h2>
+          <output id="wpm-value" for="wpm" class="value">250 WPM</output>
+        </div>
+        <input
+          id="wpm"
+          class="slider"
+          type="range"
+          min="100"
+          max="800"
+          step="25"
+          aria-label="Default words per minute"
+        />
+        <div class="slider-scale" aria-hidden="true">
+          <span>100</span>
+          <span>450</span>
+          <span>800</span>
+        </div>
+
+        <label class="toggle-row">
+          <span>
+            <strong>Spotlight focus</strong>
+            <small>Dim the rest of the paragraph around the active chunk.</small>
+          </span>
+          <span class="switch small">
+            <input id="spotlight" type="checkbox" aria-label="Spotlight focus mode" />
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+          </span>
+        </label>
+
+        <label class="toggle-row">
+          <span>
+            <strong>Next-chunk preview</strong>
+            <small>Subtly tint the upcoming phrase to guide eye movement.</small>
+          </span>
+          <span class="switch small">
+            <input id="preview-next" type="checkbox" aria-label="Next-chunk preview" />
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+          </span>
+        </label>
+
+        <label class="toggle-row">
+          <span>
+            <strong>Natural rhythm pacing</strong>
+            <small>Add subtle breathing pauses at punctuation and paragraph breaks.</small>
+          </span>
+          <span class="switch small">
+            <input id="natural-pacing" type="checkbox" aria-label="Natural rhythm pacing" />
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+          </span>
+        </label>
+
+        <label class="toggle-row">
+          <span>
+            <strong>Hover highlight</strong>
+            <small>Highlight phrases automatically as the mouse moves.</small>
+          </span>
+          <span class="switch small">
+            <input id="hover-highlight" type="checkbox" aria-label="Hover highlight" />
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+          </span>
+        </label>
+
+        <label class="toggle-row">
+          <span>
+            <strong>Keyboard navigation</strong>
+            <small>Arrow keys step chunks, Shift+Arrows jump paragraphs, Space paces.</small>
+          </span>
+          <span class="switch small">
+            <input
+              id="keyboard-navigation"
+              type="checkbox"
+              aria-label="Keyboard navigation"
+            />
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+          </span>
+        </label>
+
+        <h2 class="section-title">Highlight style</h2>
+        <div class="segmented two-col" role="radiogroup" aria-label="Highlight style">
+          <label>
+            <input type="radio" name="highlight-style" value="background" />
+            <span>Highlight<small>Soft tint</small></span>
+          </label>
+          <label>
+            <input type="radio" name="highlight-style" value="underline" />
+            <span>Underline<small>Minimal line</small></span>
+          </label>
+        </div>
+
+        <h2 class="section-title">Highlight color</h2>
+        <div id="theme-swatches" class="swatches" role="radiogroup" aria-label="Highlight color">
+          <button
+            type="button"
+            class="swatch swatch-amber"
+            data-color="#ffe58f"
+            aria-label="Warm amber"
+            aria-pressed="false"
+          ></button>
+          <button
+            type="button"
+            class="swatch swatch-mint"
+            data-color="#b9f5d0"
+            aria-label="Mint green"
+            aria-pressed="false"
+          ></button>
+          <button
+            type="button"
+            class="swatch swatch-ice"
+            data-color="#bae6fd"
+            aria-label="Ice blue"
+            aria-pressed="false"
+          ></button>
+          <button
+            type="button"
+            class="swatch swatch-lavender"
+            data-color="#ddd6fe"
+            aria-label="Lavender"
+            aria-pressed="false"
+          ></button>
+          <button
+            type="button"
+            class="swatch swatch-coral"
+            data-color="#fecdd3"
+            aria-label="Coral pink"
+            aria-pressed="false"
+          ></button>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <span class="shortcuts-hint">
+          <kbd>Alt+C</kbd> toggle · <kbd>Space</kbd> pace · <kbd>←/→</kbd> step · <kbd>[/]</kbd> WPM
+        </span>
+        <span id="save-state" class="save-state" aria-live="polite">Saved</span>
+      </footer>
+    </main>
+    <script type="module" src="./popup.ts"></script>
+  </body>
+</html>

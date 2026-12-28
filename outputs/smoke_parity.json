@@ -1,0 +1,613 @@
+{
+  "environment": {
+    "python": "3.13.18",
+    "torch": "2.14.1+cpu",
+    "transformers": "5.24.1",
+    "onnxruntime": "1.32.0",
+    "cuda_available": false,
+    "gpu_name": null
+  },
+  "models": {
+    "microsoft/Multilingual-MiniLM-L12-H384": {
+      "model": "microsoft/Multilingual-MiniLM-L12-H384",
+      "passed": true,
+      "tokenizer_checks": {
+        "is_fast": true,
+        "tokenizer_class": "XLMRobertaTokenizer",
+        "all_probes_ok": true,
+        "probes": [
+          {
+            "id": "en-doc",
+            "lang": "en",
+            "num_tokens": 21,
+            "num_gold_breaks": 3,
+            "num_aligned_positive": 3,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<s>",
+              "▁Chun",
+              "k",
+              "▁Reader",
+              "▁highlight",
+              "s",
+              "▁one",
+              "▁idea",
+              "▁unit",
+              "▁at",
+              "▁a",
+              "▁time"
+            ]
+          },
+          {
+            "id": "es-1",
+            "lang": "es",
+            "num_tokens": 20,
+            "num_gold_breaks": 3,
+            "num_aligned_positive": 3,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<s>",
+              "▁Una",
+              "▁biblioteca",
+              "▁moderna",
+              "▁ofrece",
+              "▁acceso",
+              "▁abierto",
+              "▁al",
+              "▁conocimiento",
+              ".",
+              "▁Much",
+              "os"
+            ]
+          },
+          {
+            "id": "fr-1",
+            "lang": "fr",
+            "num_tokens": 21,
+            "num_gold_breaks": 2,
+            "num_aligned_positive": 2,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<s>",
+              "▁L",
+              "'",
+              "hiver",
+              "▁arrive",
+              "▁vite",
+              "▁dans",
+              "▁les",
+              "▁montagne",
+              "s",
+              ",",
+              "▁mais"
+            ]
+          },
+          {
+            "id": "de-1",
+            "lang": "de",
+            "num_tokens": 20,
+            "num_gold_breaks": 2,
+            "num_aligned_positive": 2,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<s>",
+              "▁Die",
+              "▁Dona",
+              "uda",
+              "mpf",
+              "schiff",
+              "fahrt",
+              "▁verbind",
+              "et",
+              "▁historische",
+              "▁Städte",
+              ","
+            ]
+          },
+          {
+            "id": "it-1",
+            "lang": "it",
+            "num_tokens": 18,
+            "num_gold_breaks": 2,
+            "num_aligned_positive": 2,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<s>",
+              "▁Il",
+              "▁caffè",
+              "▁espresso",
+              "▁nasce",
+              "▁in",
+              "▁Italia",
+              ",",
+              "▁ma",
+              "▁oggi",
+              "▁è",
+              "▁diffuso"
+            ]
+          },
+          {
+            "id": "pt-1",
+            "lang": "pt",
+            "num_tokens": 20,
+            "num_gold_breaks": 3,
+            "num_aligned_positive": 3,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<s>",
+              "▁A",
+              "▁leitura",
+              "▁atenta",
+              "▁melhor",
+              "a",
+              "▁a",
+              "▁compreensão",
+              "▁de",
+              "▁textos",
+              "▁longo",
+              "s"
+            ]
+          },
+          {
+            "id": "ko-1",
+            "lang": "ko",
+            "num_tokens": 25,
+            "num_gold_breaks": 2,
+            "num_aligned_positive": 2,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<s>",
+              "▁",
+              "도서관",
+              "은",
+              "▁다양한",
+              "▁자료",
+              "를",
+              "▁",
+              "체계",
+              "적으로",
+              "▁보",
+              "존"
+            ]
+          },
+          {
+            "id": "ja-1",
+            "lang": "ja",
+            "num_tokens": 19,
+            "num_gold_breaks": 2,
+            "num_aligned_positive": 2,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<s>",
+              "▁",
+              "図書館",
+              "とは",
+              "、",
+              "さまざまな",
+              "資料",
+              "を",
+              "収集",
+              "し",
+              "、",
+              "利用者"
+            ]
+          },
+          {
+            "id": "zh-1",
+            "lang": "zh",
+            "num_tokens": 20,
+            "num_gold_breaks": 1,
+            "num_aligned_positive": 1,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<s>",
+              "▁",
+              "图书馆",
+              "是",
+              "收集",
+              "并",
+              "保存",
+              "文献",
+              "的",
+              "机构",
+              ",",
+              "在"
+            ]
+          },
+          {
+            "id": "astral-emoji",
+            "lang": "en",
+            "num_tokens": 16,
+            "num_gold_breaks": 2,
+            "num_aligned_positive": 2,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<s>",
+              "▁Read",
+              "▁😀",
+              "▁fast",
+              "▁now",
+              ".",
+              "▁",
+              "<unk>",
+              "漢",
+              "字",
+              "を",
+              "学ぶ"
+            ],
+            "emoji_offset_covered": true,
+            "astral_cjk_offset_covered": true
+          }
+        ]
+      },
+      "forward_512_check": {
+        "device": "cpu",
+        "seq_len": 512,
+        "output_shape": [
+          1,
+          512,
+          3
+        ],
+        "all_finite": true,
+        "ok": true
+      },
+      "onnx_export": {
+        "onnx_path": "/content/outputs/smoke_exports/microsoft__Multilingual-MiniLM-L12-H384/model.onnx",
+        "opset": 17,
+        "export_mode": "legacy_torchscript",
+        "size_mb": 448.442,
+        "tokenizer_json_exists": true,
+        "label_map_exists": true
+      },
+      "parity_checks": {
+        "atol": 0.001,
+        "worst_max_abs_diff": 2.8e-07,
+        "min_argmax_match_rate": 1.0,
+        "ok": true,
+        "cases": {
+          "short_en": {
+            "seq_len": 21,
+            "max_abs_diff": 2.4e-07,
+            "mean_abs_diff": 4e-08,
+            "argmax_match_rate": 1.0
+          },
+          "astral_emoji": {
+            "seq_len": 16,
+            "max_abs_diff": 2.1e-07,
+            "mean_abs_diff": 5e-08,
+            "argmax_match_rate": 1.0
+          },
+          "long_512": {
+            "seq_len": 512,
+            "max_abs_diff": 2.8e-07,
+            "mean_abs_diff": 6e-08,
+            "argmax_match_rate": 1.0
+          }
+        }
+      },
+      "errors": [],
+      "elapsed_sec": 40.54
+    },
+    "jhu-clsp/mmBERT-small": {
+      "model": "jhu-clsp/mmBERT-small",
+      "passed": true,
+      "tokenizer_checks": {
+        "is_fast": true,
+        "tokenizer_class": "TokenizersBackend",
+        "all_probes_ok": true,
+        "probes": [
+          {
+            "id": "en-doc",
+            "lang": "en",
+            "num_tokens": 18,
+            "num_gold_breaks": 3,
+            "num_aligned_positive": 3,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<bos>",
+              "▁Chunk",
+              "▁Reader",
+              "▁highlights",
+              "▁one",
+              "▁idea",
+              "▁unit",
+              "▁at",
+              "▁a",
+              "▁time",
+              ".",
+              "▁It"
+            ]
+          },
+          {
+            "id": "es-1",
+            "lang": "es",
+            "num_tokens": 19,
+            "num_gold_breaks": 3,
+            "num_aligned_positive": 3,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<bos>",
+              "▁Una",
+              "▁biblioteca",
+              "▁moderna",
+              "▁ofrece",
+              "▁acceso",
+              "▁abierto",
+              "▁al",
+              "▁conocimiento",
+              ".",
+              "▁Muchos",
+              "▁lectores"
+            ]
+          },
+          {
+            "id": "fr-1",
+            "lang": "fr",
+            "num_tokens": 17,
+            "num_gold_breaks": 2,
+            "num_aligned_positive": 2,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<bos>",
+              "▁L",
+              "'",
+              "hiver",
+              "▁arrive",
+              "▁vite",
+              "▁dans",
+              "▁les",
+              "▁montagnes",
+              ",",
+              "▁mais",
+              "▁les"
+            ]
+          },
+          {
+            "id": "de-1",
+            "lang": "de",
+            "num_tokens": 21,
+            "num_gold_breaks": 2,
+            "num_aligned_positive": 2,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<bos>",
+              "▁Die",
+              "▁Don",
+              "aud",
+              "amp",
+              "fsch",
+              "if",
+              "ff",
+              "ahrt",
+              "▁verbindet",
+              "▁historische",
+              "▁Städte"
+            ]
+          },
+          {
+            "id": "it-1",
+            "lang": "it",
+            "num_tokens": 19,
+            "num_gold_breaks": 2,
+            "num_aligned_positive": 2,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<bos>",
+              "▁Il",
+              "▁caffè",
+              "▁espresso",
+              "▁nasce",
+              "▁in",
+              "▁Italia",
+              ",",
+              "▁ma",
+              "▁oggi",
+              "▁è",
+              "▁diff"
+            ]
+          },
+          {
+            "id": "pt-1",
+            "lang": "pt",
+            "num_tokens": 20,
+            "num_gold_breaks": 3,
+            "num_aligned_positive": 3,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<bos>",
+              "▁A",
+              "▁leitura",
+              "▁atenta",
+              "▁mel",
+              "hora",
+              "▁a",
+              "▁compreensão",
+              "▁de",
+              "▁textos",
+              "▁long",
+              "os"
+            ]
+          },
+          {
+            "id": "ko-1",
+            "lang": "ko",
+            "num_tokens": 30,
+            "num_gold_breaks": 2,
+            "num_aligned_positive": 2,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<bos>",
+              "▁도",
+              "서",
+              "관",
+              "은",
+              "▁다",
+              "양",
+              "한",
+              "▁자료",
+              "를",
+              "▁체",
+              "계"
+            ]
+          },
+          {
+            "id": "ja-1",
+            "lang": "ja",
+            "num_tokens": 19,
+            "num_gold_breaks": 2,
+            "num_aligned_positive": 2,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<bos>",
+              "▁図",
+              "書館",
+              "とは",
+              "、",
+              "さまざまな",
+              "資料",
+              "を",
+              "収集",
+              "し",
+              "、",
+              "利用"
+            ]
+          },
+          {
+            "id": "zh-1",
+            "lang": "zh",
+            "num_tokens": 22,
+            "num_gold_breaks": 1,
+            "num_aligned_positive": 1,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<bos>",
+              "▁图",
+              "书",
+              "馆",
+              "是",
+              "收集",
+              "并",
+              "保存",
+              "文献",
+              "的",
+              "机构",
+              "，"
+            ]
+          },
+          {
+            "id": "astral-emoji",
+            "lang": "en",
+            "num_tokens": 18,
+            "num_gold_breaks": 2,
+            "num_aligned_positive": 2,
+            "exact_roundtrip": true,
+            "specials_ok": true,
+            "leading_space_ok": true,
+            "sample_tokens": [
+              "<bos>",
+              "▁Read",
+              "▁😀",
+              "▁fast",
+              "▁now",
+              ".",
+              "▁",
+              "<0xF0>",
+              "<0xA0>",
+              "<0x80>",
+              "<0x80>",
+              "漢字"
+            ],
+            "emoji_offset_covered": true,
+            "astral_cjk_offset_covered": true
+          }
+        ]
+      },
+      "forward_512_check": {
+        "device": "cpu",
+        "seq_len": 512,
+        "output_shape": [
+          1,
+          512,
+          3
+        ],
+        "all_finite": true,
+        "ok": true
+      },
+      "onnx_export": {
+        "onnx_path": "/content/outputs/smoke_exports/jhu-clsp__mmBERT-small/model.onnx",
+        "opset": 17,
+        "export_mode": "legacy_torchscript",
+        "size_mb": 537.05,
+        "tokenizer_json_exists": true,
+        "label_map_exists": true
+      },
+      "parity_checks": {
+        "atol": 0.001,
+        "worst_max_abs_diff": 0.00025749,
+        "min_argmax_match_rate": 1.0,
+        "ok": true,
+        "cases": {
+          "short_en": {
+            "seq_len": 18,
+            "max_abs_diff": 2.909e-05,
+            "mean_abs_diff": 5.89e-06,
+            "argmax_match_rate": 1.0
+          },
+          "astral_emoji": {
+            "seq_len": 18,
+            "max_abs_diff": 5.889e-05,
+            "mean_abs_diff": 6.78e-06,
+            "argmax_match_rate": 1.0
+          },
+          "long_512": {
+            "seq_len": 512,
+            "max_abs_diff": 0.00025749,
+            "mean_abs_diff": 7.26e-06,
+            "argmax_match_rate": 1.0
+          }
+        }
+      },
+      "errors": [],
+      "elapsed_sec": 39.49
+    }
+  },
+  "all_passed": true
+}

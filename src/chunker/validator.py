@@ -1,0 +1,824 @@
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+import math
+from statistics import median
+from typing import Any
+import unicodedata
+
+from .schema import SPACED_LANGS, SUPPORTED_LANGS, Break, iter_chunks
+
+CLOSING_PUNCT: frozenset[str] = frozenset(".,;:!?)]}»」』）。、，；：！？…》】〉〕”’")
+UNAMBIGUOUS_OPENING_PUNCT: frozenset[str] = frozenset("([{«「『（《¡¿【〈〔“")
+SENTENCE_END_PUNCT: frozenset[str] = frozenset(".!?。！？")
+TRAILING_CLOSERS: frozenset[str] = frozenset(")]}»」』）”’\"'")
+CLAUSE_END_PUNCT: frozenset[str] = frozenset(",.;:!?，。；：！？、")
+
+KNOWN_ABBREVS: frozenset[str] = frozenset(
+    {
+        "mr.",
+        "mrs.",
+        "ms.",
+        "dr.",
+        "prof.",
+        "st.",
+        "sr.",
+        "jr.",
+        "vs.",
+        "etc.",
+        "e.g.",
+        "i.e.",
+        "u.s.",
+        "u.k.",
+        "fig.",
+        "no.",
+    }
+)
+
+JA_BOUND_PARTICLES: frozenset[str] = frozenset("はがをにでとのへもや")
+JA_CLAUSE_LEAD_BREAKS: frozenset[str] = frozenset("、。！？「『（")
+ZH_BOUND_PARTICLES: frozenset[str] = frozenset("的了着过得地")
+ZH_CONTENT_WORD_PREFIXES: tuple[str, ...] = (
+    "的确",
+    "了解",
+    "地球",
+    "地区",
+    "地方",
+    "地域",
+    "地面",
+    "地下",
+    "地理",
+    "地位",
+    "地址",
+    "地铁",
+    "过程",
+    "过去",
+    "过度",
+    "过滤",
+    "过敏",
+    "得到",
+    "得以",
+    "得出",
+    "得分",
+    "得知",
+)
+KO_BOUND_PARTICLES: frozenset[str] = frozenset(
+    {
+        "은",
+        "는",
+        "이",
+        "가",
+        "을",
+        "를",
+        "에",
+        "에서",
+        "의",
+        "와",
+        "과",
+        "도",
+        "만",
+        "로",
+        "으로",
+        "부터",
+        "까지",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class LangRule:
+    orphan_stopwords: frozenset[str] = frozenset()
+    dangling_articles: frozenset[str] = frozenset()
+
+
+LANG_RULES: dict[str, LangRule] = {
+    "en": LangRule(
+        orphan_stopwords=frozenset(
+            {
+                "a",
+                "an",
+                "the",
+                "of",
+                "to",
+                "in",
+                "on",
+                "at",
+                "by",
+                "for",
+                "with",
+                "from",
+                "as",
+                "into",
+                "onto",
+                "upon",
+                "and",
+                "or",
+                "but",
+                "nor",
+                "so",
+                "yet",
+                "that",
+                "which",
+                "who",
+                "whom",
+                "whose",
+                "although",
+                "though",
+                "because",
+                "while",
+                "whereas",
+                "if",
+                "unless",
+                "until",
+                "since",
+                "whether",
+                "than",
+            }
+        ),
+        dangling_articles=frozenset({"a", "an", "the"}),
+    ),
+    "es": LangRule(
+        orphan_stopwords=frozenset(
+            {
+                "el",
+                "la",
+                "los",
+                "las",
+                "un",
+                "una",
+                "unos",
+                "unas",
+                "al",
+                "del",
+                "de",
+                "en",
+                "a",
+                "con",
+                "por",
+                "para",
+                "sin",
+                "sobre",
+                "entre",
+                "hacia",
+                "hasta",
+                "desde",
+                "y",
+                "e",
+                "o",
+                "u",
+                "pero",
+                "sino",
+                "que",
+                "aunque",
+                "porque",
+                "mientras",
+                "si",
+                "como",
+            }
+        ),
+        dangling_articles=frozenset({"el", "la", "los", "las", "un", "una", "del", "al"}),
+    ),
+    "fr": LangRule(
+        orphan_stopwords=frozenset(
+            {
+                "le",
+                "la",
+                "les",
+                "un",
+                "une",
+                "des",
+                "du",
+                "au",
+                "aux",
+                "de",
+                "d",
+                "à",
+                "en",
+                "dans",
+                "sur",
+                "sous",
+                "par",
+                "pour",
+                "avec",
+                "sans",
+                "chez",
+                "vers",
+                "entre",
+                "et",
+                "ou",
+                "mais",
+                "donc",
+                "or",
+                "ni",
+                "car",
+                "que",
+                "qui",
+                "dont",
+                "quoique",
+                "puisque",
+                "si",
+                "comme",
+            }
+        ),
+        dangling_articles=frozenset({"le", "la", "les", "un", "une", "des", "du", "au", "aux"}),
+    ),
+    "de": LangRule(
+        orphan_stopwords=frozenset(
+            {
+                "der",
+                "die",
+                "das",
+                "den",
+                "dem",
+                "des",
+                "ein",
+                "eine",
+                "einen",
+                "einem",
+                "einer",
+                "eines",
+                "in",
+                "im",
+                "an",
+                "am",
+                "auf",
+                "aus",
+                "bei",
+                "beim",
+                "mit",
+                "nach",
+                "seit",
+                "von",
+                "vom",
+                "zu",
+                "zum",
+                "zur",
+                "für",
+                "über",
+                "unter",
+                "vor",
+                "durch",
+                "gegen",
+                "ohne",
+                "um",
+                "und",
+                "oder",
+                "aber",
+                "denn",
+                "sondern",
+                "dass",
+                "weil",
+                "obwohl",
+                "während",
+                "wenn",
+                "als",
+                "ob",
+            }
+        ),
+        dangling_articles=frozenset(
+            {"der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem", "einer", "eines"}
+        ),
+    ),
+    "it": LangRule(
+        orphan_stopwords=frozenset(
+            {
+                "il",
+                "lo",
+                "la",
+                "i",
+                "gli",
+                "le",
+                "un",
+                "uno",
+                "una",
+                "del",
+                "dello",
+                "della",
+                "dei",
+                "degli",
+                "delle",
+                "al",
+                "allo",
+                "alla",
+                "ai",
+                "agli",
+                "alle",
+                "dal",
+                "dallo",
+                "dalla",
+                "nel",
+                "nello",
+                "nella",
+                "sul",
+                "sullo",
+                "sulla",
+                "di",
+                "a",
+                "da",
+                "in",
+                "con",
+                "su",
+                "per",
+                "tra",
+                "fra",
+                "e",
+                "ed",
+                "o",
+                "ma",
+                "che",
+                "cui",
+                "sebbene",
+                "benché",
+                "perché",
+                "mentre",
+                "se",
+                "come",
+            }
+        ),
+        dangling_articles=frozenset({"il", "lo", "la", "gli", "un", "uno", "una"}),
+    ),
+    "pt": LangRule(
+        orphan_stopwords=frozenset(
+            {
+                "o",
+                "a",
+                "os",
+                "as",
+                "um",
+                "uma",
+                "uns",
+                "umas",
+                "do",
+                "da",
+                "dos",
+                "das",
+                "no",
+                "na",
+                "nos",
+                "nas",
+                "ao",
+                "à",
+                "aos",
+                "às",
+                "pelo",
+                "pela",
+                "de",
+                "em",
+                "por",
+                "para",
+                "com",
+                "sem",
+                "sobre",
+                "entre",
+                "até",
+                "desde",
+                "e",
+                "ou",
+                "mas",
+                "porém",
+                "que",
+                "embora",
+                "porque",
+                "enquanto",
+                "se",
+                "como",
+            }
+        ),
+        dangling_articles=frozenset({"o", "a", "os", "as", "um", "uma", "do", "da", "no", "na"}),
+    ),
+    "ko": LangRule(),
+    "ja": LangRule(),
+    "zh": LangRule(),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class ParseResult:
+    ok: bool
+    breaks: list[dict[str, int]] = field(default_factory=list)
+    error: str | None = None
+    detail: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ValidationResult:
+    ok: bool
+    failures: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+def parse_marked(original_text: str, marked_text: str) -> ParseResult:
+    if not original_text:
+        if marked_text == "":
+            return ParseResult(ok=True, breaks=[])
+        return ParseResult(ok=False, error="TEXT_ALTERED", detail="non-empty output for empty text")
+
+    if not marked_text:
+        return ParseResult(ok=False, error="EMPTY_OUTPUT", detail="marked text is empty")
+
+    s = marked_text
+    if not original_text.endswith("\n"):
+        if s.endswith("\r\n"):
+            s = s[:-2]
+        elif s.endswith("\n"):
+            s = s[:-1]
+
+    if "```" in s and "```" not in original_text:
+        return ParseResult(ok=False, error="WRAPPED_OUTPUT", detail="markdown code fence detected")
+
+    buf: list[str] = []
+    raw_breaks: list[tuple[int, int]] = []
+    i = 0
+    n = len(s)
+    while i < n:
+        if s[i] == "|":
+            j = i
+            while j < n and s[j] == "|":
+                j += 1
+            run = j - i
+            if run >= 3:
+                return ParseResult(
+                    ok=False,
+                    error="TRIPLE_PIPE",
+                    detail=f"found {run} consecutive pipes at index {i}",
+                )
+            raw_breaks.append((len(buf), 2 if run == 2 else 1))
+            i = j
+        else:
+            buf.append(s[i])
+            i += 1
+
+    reconstructed = "".join(buf)
+    if reconstructed != original_text:
+        if "\n" in s and "\n" not in original_text and original_text in reconstructed:
+            return ParseResult(
+                ok=False,
+                error="WRAPPED_OUTPUT",
+                detail="extra wrapper lines around marked text",
+            )
+        return ParseResult(
+            ok=False,
+            error="TEXT_ALTERED",
+            detail=f"length {len(reconstructed)} != expected {len(original_text)}",
+        )
+
+    text_len = len(original_text)
+    canonical: list[dict[str, int]] = []
+    seen: set[int] = set()
+    for off, level in raw_breaks:
+        while off > 0 and original_text[off - 1].isspace():
+            off -= 1
+        if off <= 0 or off >= text_len:
+            return ParseResult(
+                ok=False,
+                error="BOUNDARY_AT_EDGE",
+                detail=f"boundary canonicalized to edge offset {off}",
+            )
+        if off in seen:
+            return ParseResult(
+                ok=False,
+                error="DUPLICATE_BOUNDARY",
+                detail=f"duplicate canonical offset {off}",
+            )
+        seen.add(off)
+        canonical.append({"char_idx": off, "level": level})
+
+    return ParseResult(ok=True, breaks=canonical)
+
+
+def _strip_edge_punct(token: str) -> str:
+    start = 0
+    end = len(token)
+    while start < end and unicodedata.category(token[start]).startswith("P"):
+        start += 1
+    while end > start and unicodedata.category(token[end - 1]).startswith("P"):
+        end -= 1
+    return token[start:end]
+
+
+def _is_punct_only(text: str) -> bool:
+    has_non_space = False
+    for ch in text:
+        if ch.isspace():
+            continue
+        has_non_space = True
+        if not unicodedata.category(ch).startswith("P"):
+            return False
+    return has_non_space
+
+
+def _is_sentence_terminal(text: str, idx: int) -> bool:
+    k = idx - 1
+    while k >= 0 and text[k] in TRAILING_CLOSERS:
+        k -= 1
+    if k < 0 or text[k] not in SENTENCE_END_PUNCT:
+        return False
+    if text[k] == ".":
+        # Check for common abbreviations like Dr. / U.S. / e.g.
+        token_start = k
+        while token_start > 0 and not text[token_start - 1].isspace():
+            token_start -= 1
+        token = text[token_start : k + 1].lstrip("([{\"'«“").lower()
+        if token in KNOWN_ABBREVS:
+            return False
+    return True
+
+
+def _extract_break_pair(item: Break | dict[str, Any]) -> tuple[Any, Any]:
+    if isinstance(item, Break):
+        return item.char_idx, item.level
+    return item.get("char_idx"), item.get("level")
+
+
+def validate_record(
+    text: str,
+    breaks: Sequence[Break | dict[str, Any]],
+    lang: str,
+) -> ValidationResult:
+    failures: list[str] = []
+    warnings: list[str] = []
+
+    if lang not in SUPPORTED_LANGS:
+        failures.append(f"UNSUPPORTED_LANG:{lang}")
+        return ValidationResult(ok=False, failures=failures, warnings=warnings)
+
+    text_len = len(text)
+    parsed_breaks: list[tuple[int, int]] = []
+    prev_idx = -1
+    for pos, raw_b in enumerate(breaks):
+        idx, level = _extract_break_pair(raw_b)
+        if isinstance(idx, bool) or not isinstance(idx, int) or idx <= 0 or idx >= text_len:
+            failures.append(f"OUT_OF_BOUNDS:{pos}:{idx}")
+            continue
+        if idx <= prev_idx:
+            failures.append(f"INVALID_BREAK_ORDER:{pos}:{idx}")
+        prev_idx = idx
+        if isinstance(level, bool) or level not in (1, 2):
+            failures.append(f"INVALID_LEVEL:{pos}:{level}")
+            continue
+        parsed_breaks.append((idx, level))
+
+    if failures:
+        return ValidationResult(ok=False, failures=failures, warnings=warnings)
+
+    if not parsed_breaks:
+        is_long = text_len >= 40 or (lang in SPACED_LANGS and len(text.split()) >= 10)
+        if is_long:
+            failures.append("ZERO_BREAKS_LONG_TEXT")
+
+    for idx, level in parsed_breaks:
+        prev_char = text[idx - 1]
+        next_char = text[idx]
+        if prev_char.isspace():
+            failures.append(f"NON_CANONICAL_WHITESPACE:{idx}")
+
+        next_non_space_idx = idx
+        while next_non_space_idx < text_len and text[next_non_space_idx].isspace():
+            next_non_space_idx += 1
+        if next_non_space_idx < text_len and text[next_non_space_idx] in CLOSING_PUNCT:
+            failures.append(f"DETACHED_CLOSING_PUNCT:{idx}")
+        elif lang in SPACED_LANGS and not next_char.isspace():
+            failures.append(f"MID_WORD_SPLIT:{idx}")
+
+        if prev_char in UNAMBIGUOUS_OPENING_PUNCT or (
+            prev_char == '"' and (idx == 1 or text[idx - 2].isspace())
+        ):
+            failures.append(f"STRANDED_OPENING_PUNCT:{idx}")
+
+        if level == 1 and _is_sentence_terminal(text, idx):
+            failures.append(f"SENTENCE_END_LEVEL_1:{idx}")
+
+    # Segment checks
+    boundaries = [0, *(idx for idx, _ in parsed_breaks), text_len]
+    rule = LANG_RULES[lang]
+    prev_stripped = ""
+    num_chunks = len(boundaries) - 1
+    for seg_i in range(num_chunks):
+        raw_seg = text[boundaries[seg_i] : boundaries[seg_i + 1]]
+        stripped = raw_seg.strip()
+        if not stripped:
+            failures.append(f"EMPTY_CHUNK:{seg_i}")
+            prev_stripped = ""
+            continue
+        if _is_punct_only(stripped):
+            failures.append(f"PUNCT_ONLY_CHUNK:{seg_i}")
+            prev_stripped = stripped
+            continue
+
+        is_final = seg_i == num_chunks - 1
+        if lang in SPACED_LANGS and lang != "ko":
+            words = stripped.split()
+            if len(words) == 1:
+                clean_word = _strip_edge_punct(words[0]).lower()
+                if clean_word in rule.orphan_stopwords:
+                    failures.append(f"ORPHAN_FUNCTION_WORD:{seg_i}:{clean_word}")
+            if not is_final and stripped[-1] not in CLAUSE_END_PUNCT:
+                last_word = _strip_edge_punct(words[-1]).lower()
+                if last_word in rule.dangling_articles:
+                    failures.append(f"DANGLING_ARTICLE:{seg_i}:{last_word}")
+                elif last_word in rule.orphan_stopwords:
+                    warnings.append(f"DANGLING_FUNCTION_WORD:{seg_i}:{last_word}")
+        elif lang == "ko":
+            words = stripped.split()
+            if len(words) == 1:
+                clean_word = _strip_edge_punct(words[0])
+                if clean_word in KO_BOUND_PARTICLES:
+                    failures.append(f"ORPHAN_BOUND_PARTICLE:{seg_i}:{clean_word}")
+        elif lang == "ja" and seg_i > 0:
+            first_ch = stripped[0]
+            if len(stripped) == 1 and first_ch in JA_BOUND_PARTICLES:
+                failures.append(f"ORPHAN_BOUND_PARTICLE:{seg_i}:{first_ch}")
+            elif first_ch == "を":
+                failures.append(f"ORPHAN_BOUND_PARTICLE:{seg_i}:{first_ch}")
+            elif first_ch in JA_BOUND_PARTICLES:
+                prev_last = prev_stripped[-1] if prev_stripped else ""
+                if prev_last not in JA_CLAUSE_LEAD_BREAKS and prev_last not in JA_BOUND_PARTICLES:
+                    failures.append(f"ORPHAN_BOUND_PARTICLE:{seg_i}:{first_ch}")
+        elif lang == "zh" and seg_i > 0:
+            first_ch = stripped[0]
+            if len(stripped) == 1 and first_ch in ZH_BOUND_PARTICLES:
+                failures.append(f"ORPHAN_BOUND_PARTICLE:{seg_i}:{first_ch}")
+            elif first_ch in ZH_BOUND_PARTICLES and not stripped.startswith(ZH_CONTENT_WORD_PREFIXES):
+                failures.append(f"ORPHAN_BOUND_PARTICLE:{seg_i}:{first_ch}")
+
+        prev_stripped = stripped
+
+    return ValidationResult(ok=len(failures) == 0, failures=failures, warnings=warnings)
+
+
+def _prf(tp: int, fp: int, fn: int) -> dict[str, float | int]:
+    if tp == 0 and fp == 0 and fn == 0:
+        return {"precision": 1.0, "recall": 1.0, "f1": 1.0, "tp": 0, "fp": 0, "fn": 0}
+    precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+    recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+    f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
+    return {
+        "precision": round(precision, 6),
+        "recall": round(recall, 6),
+        "f1": round(f1, 6),
+        "tp": tp,
+        "fp": fp,
+        "fn": fn,
+    }
+
+
+def compare_teachers(
+    records_a: Sequence[dict[str, Any]],
+    records_b: Sequence[dict[str, Any]],
+) -> dict[str, Any]:
+    map_a = {r["id"]: r for r in records_a}
+    map_b = {r["id"]: r for r in records_b}
+    shared_ids = sorted(set(map_a) & set(map_b))
+
+    overall_unlab = [0, 0, 0]
+    overall_exact = [0, 0, 0]
+    lang_unlab: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0])
+    lang_exact: dict[str, list[int]] = defaultdict(lambda: [0, 0, 0])
+    lang_counts: dict[str, int] = defaultdict(int)
+    status_counts = {"agree_exact": 0, "level_conflict": 0, "boundary_conflict": 0}
+    items: list[dict[str, Any]] = []
+
+    for item_id in shared_ids:
+        ra = map_a[item_id]
+        rb = map_b[item_id]
+        lang = ra["lang"]
+        lang_counts[lang] += 1
+
+        a_idx = {b["char_idx"] for b in ra["breaks"]}
+        b_idx = {b["char_idx"] for b in rb["breaks"]}
+        a_exact = {(b["char_idx"], b["level"]) for b in ra["breaks"]}
+        b_exact = {(b["char_idx"], b["level"]) for b in rb["breaks"]}
+        a_level_map = {b["char_idx"]: b["level"] for b in ra["breaks"]}
+        b_level_map = {b["char_idx"]: b["level"] for b in rb["breaks"]}
+
+        u_tp = len(a_idx & b_idx)
+        u_fp = len(b_idx - a_idx)
+        u_fn = len(a_idx - b_idx)
+        e_tp = len(a_exact & b_exact)
+        e_fp = len(b_exact - a_exact)
+        e_fn = len(a_exact - b_exact)
+
+        for acc, vals in (
+            (overall_unlab, (u_tp, u_fp, u_fn)),
+            (overall_exact, (e_tp, e_fp, e_fn)),
+            (lang_unlab[lang], (u_tp, u_fp, u_fn)),
+            (lang_exact[lang], (e_tp, e_fp, e_fn)),
+        ):
+            acc[0] += vals[0]
+            acc[1] += vals[1]
+            acc[2] += vals[2]
+
+        if a_exact == b_exact:
+            status = "agree_exact"
+        elif a_idx == b_idx:
+            status = "level_conflict"
+        else:
+            status = "boundary_conflict"
+        status_counts[status] += 1
+
+        level_diffs = [
+            {"char_idx": idx, "level_a": a_level_map[idx], "level_b": b_level_map[idx]}
+            for idx in sorted(a_idx & b_idx)
+            if a_level_map[idx] != b_level_map[idx]
+        ]
+        items.append(
+            {
+                "id": item_id,
+                "lang": lang,
+                "status": status,
+                "unlabeled_f1": _prf(u_tp, u_fp, u_fn)["f1"],
+                "exact_f1": _prf(e_tp, e_fp, e_fn)["f1"],
+                "only_a_idx": sorted(a_idx - b_idx),
+                "only_b_idx": sorted(b_idx - a_idx),
+                "level_diffs": level_diffs,
+            }
+        )
+
+    per_lang = {
+        lang: {
+            "count": lang_counts[lang],
+            "unlabeled": _prf(*lang_unlab[lang]),
+            "exact": _prf(*lang_exact[lang]),
+        }
+        for lang in sorted(lang_counts)
+    }
+
+    return {
+        "matched_count": len(shared_ids),
+        "only_in_a": sorted(set(map_a) - set(map_b)),
+        "only_in_b": sorted(set(map_b) - set(map_a)),
+        "overall": {
+            "unlabeled": _prf(*overall_unlab),
+            "exact": _prf(*overall_exact),
+        },
+        "per_lang": per_lang,
+        "status_counts": status_counts,
+        "items": items,
+    }
+
+
+def _percentile(values: list[int], p: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    idx = (len(ordered) - 1) * p
+    lo = math.floor(idx)
+    hi = math.ceil(idx)
+    if lo == hi:
+        return float(ordered[lo])
+    return round(ordered[lo] + (ordered[hi] - ordered[lo]) * (idx - lo), 4)
+
+
+def _length_stats(values: list[int]) -> dict[str, float]:
+    if not values:
+        return {"mean": 0.0, "median": 0.0, "p95": 0.0}
+    return {
+        "mean": round(sum(values) / len(values), 3),
+        "median": round(float(median(values)), 3),
+        "p95": round(_percentile(values, 0.95), 3),
+    }
+
+
+def summarize_dataset(records: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    by_lang: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for rec in records:
+        by_lang[rec["lang"]].append(rec)
+
+    def _agg(subset: Sequence[dict[str, Any]]) -> dict[str, Any]:
+        char_lens: list[int] = []
+        word_lens: list[int] = []
+        l1 = 0
+        l2 = 0
+        l2_non_sent = 0
+        for rec in subset:
+            text = rec["text"]
+            breaks = rec["breaks"]
+            for _, _, chunk_text, _ in iter_chunks(text, breaks):
+                char_lens.append(len(chunk_text))
+                word_lens.append(len(chunk_text.split()))
+            for b in breaks:
+                if b["level"] == 1:
+                    l1 += 1
+                elif b["level"] == 2:
+                    l2 += 1
+                    if not _is_sentence_terminal(text, b["char_idx"]):
+                        l2_non_sent += 1
+        total_breaks = l1 + l2
+        return {
+            "count": len(subset),
+            "total_chunks": len(char_lens),
+            "total_breaks": total_breaks,
+            "chunk_len_chars": _length_stats(char_lens),
+            "chunk_len_words": _length_stats(word_lens),
+            "level_counts": {"level_1": l1, "level_2": l2},
+            "level_1_ratio": round(l1 / total_breaks, 4) if total_breaks else 0.0,
+            "level_2_ratio": round(l2 / total_breaks, 4) if total_breaks else 0.0,
+            "non_sentence_punct_level_2_share": round(l2_non_sent / l2, 4) if l2 else 0.0,
+        }
+
+    return {
+        "overall": _agg(records),
+        "per_lang": {lang: _agg(by_lang[lang]) for lang in sorted(by_lang)},
+    }
