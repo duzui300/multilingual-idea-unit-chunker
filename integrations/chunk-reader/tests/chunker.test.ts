@@ -848,10 +848,10 @@ describe('LocalOnnxChunker', () => {
     timeoutMs: 8000
   };
 
-  it('maps auto levelMode from granularity and honors explicit fine/coarse overrides', () => {
-    expect(resolveOnnxLevelMode('auto', 'short')).toBe('fine');
-    expect(resolveOnnxLevelMode('auto', 'standard')).toBe('fine');
-    expect(resolveOnnxLevelMode('auto', 'long')).toBe('coarse');
+  it('preserves auto levelMode for 3-tier neural DP and honors explicit fine/coarse overrides', () => {
+    expect(resolveOnnxLevelMode('auto', 'short')).toBe('auto');
+    expect(resolveOnnxLevelMode('auto', 'standard')).toBe('auto');
+    expect(resolveOnnxLevelMode('auto', 'long')).toBe('auto');
     expect(resolveOnnxLevelMode('fine', 'long')).toBe('fine');
     expect(resolveOnnxLevelMode('coarse', 'short')).toBe('coarse');
   });
@@ -865,7 +865,7 @@ describe('LocalOnnxChunker', () => {
     expect(() => buildLocalOnnxUrl('', '/chunk')).toThrow(/empty/);
   });
 
-  it('sends level_mode, lang, and granularity and returns validated UTF-16 chunks', async () => {
+  it('sends level_mode auto with distinct short/standard/long granularity and validates UTF-16 chunks', async () => {
     const requests: OnnxChunkRequest[] = [];
     const text = '今天天气真不错，我们一起去公园散步吧。';
     const transport: OnnxChunkTransport = async (req): Promise<OnnxChunkResponse> => {
@@ -873,6 +873,7 @@ describe('LocalOnnxChunker', () => {
       return {
         lang: 'zh',
         level_mode: req.level_mode,
+        mode: `dp:${req.granularity}`,
         latency_ms: 4.2,
         chunks: [
           { text: '今天天气真不错，', startOffset: 0, endOffset: 8, wordCount: 4, endLevel: 1 },
@@ -882,18 +883,21 @@ describe('LocalOnnxChunker', () => {
     };
 
     const chunker = new LocalOnnxChunker(baseConfig, transport);
-    const fineChunks = await chunker.chunk(text, { granularity: 'standard' });
-    const coarseChunks = await chunker.chunk(text, { granularity: 'long' });
+    const shortChunks = await chunker.chunk(text, { granularity: 'short' });
+    const standardChunks = await chunker.chunk(text, { granularity: 'standard' });
+    const longChunks = await chunker.chunk(text, { granularity: 'long' });
 
     expect(requests).toEqual([
-      { text, lang: 'auto', level_mode: 'fine', granularity: 'standard' },
-      { text, lang: 'auto', level_mode: 'coarse', granularity: 'long' }
+      { text, lang: 'auto', level_mode: 'auto', granularity: 'short' },
+      { text, lang: 'auto', level_mode: 'auto', granularity: 'standard' },
+      { text, lang: 'auto', level_mode: 'auto', granularity: 'long' }
     ]);
-    expect(fineChunks).toEqual([
+    expect(shortChunks).toEqual([
       { text: '今天天气真不错，', startOffset: 0, endOffset: 8, wordCount: 4, endLevel: 1 },
       { text: '我们一起去公园散步吧。', startOffset: 8, endOffset: 19, wordCount: 5, endLevel: 2 }
     ]);
-    expect(coarseChunks).toHaveLength(2);
+    expect(standardChunks).toHaveLength(2);
+    expect(longChunks).toHaveLength(2);
   });
 
   it('throws on out-of-bounds or overlapping offsets from the ONNX server', async () => {

@@ -15,7 +15,7 @@ import { countWords, isRecord, toErrorMessage, truncate } from '../utils/text';
 export interface OnnxChunkRequest {
   text: string;
   lang: OnnxLang;
-  level_mode: ResolvedOnnxLevelMode;
+  level_mode: OnnxLevelMode;
   granularity: Granularity;
 }
 
@@ -29,7 +29,8 @@ export interface OnnxChunkItem {
 
 export interface OnnxChunkResponse {
   lang: string;
-  level_mode: ResolvedOnnxLevelMode;
+  level_mode: OnnxLevelMode;
+  mode?: string;
   latency_ms: number;
   chunks: OnnxChunkItem[];
   breaks?: unknown[];
@@ -96,10 +97,10 @@ export function buildLocalOnnxUrl(baseUrl: string, endpoint: '/chunk' | '/health
 
 export function resolveOnnxLevelMode(
   levelMode: OnnxLevelMode,
-  granularity: Granularity
+  _granularity: Granularity
 ): ResolvedOnnxLevelMode {
   if (levelMode === 'fine' || levelMode === 'coarse') return levelMode;
-  return granularity === 'long' ? 'coarse' : 'fine';
+  return 'auto';
 }
 
 function clampTimeout(value: number | undefined): number {
@@ -120,7 +121,7 @@ function isValidGranularity(value: unknown): value is Granularity {
 }
 
 function isResolvedLevelMode(value: unknown): value is ResolvedOnnxLevelMode {
-  return value === 'fine' || value === 'coarse';
+  return value === 'auto' || value === 'fine' || value === 'coarse';
 }
 
 export function parseOnnxChunkRequest(value: unknown): OnnxChunkRequest | null {
@@ -168,15 +169,19 @@ export function parseOnnxChunkResponse(value: unknown): OnnxChunkResponse | null
     chunks.push(item);
   }
 
-  return {
+  const response: OnnxChunkResponse = {
     lang: typeof value.lang === 'string' ? value.lang : 'auto',
-    level_mode: isResolvedLevelMode(value.level_mode) ? value.level_mode : 'fine',
+    level_mode: isResolvedLevelMode(value.level_mode) ? value.level_mode : 'auto',
     latency_ms: typeof value.latency_ms === 'number' && Number.isFinite(value.latency_ms)
       ? value.latency_ms
       : 0,
     chunks,
     breaks: Array.isArray(value.breaks) ? value.breaks : undefined
   };
+  if (typeof value.mode === 'string') {
+    response.mode = value.mode;
+  }
+  return response;
 }
 
 export function parseOnnxHealthResponse(value: unknown): OnnxHealthResponse | null {

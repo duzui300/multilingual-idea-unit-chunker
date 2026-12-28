@@ -12,7 +12,7 @@ export type Granularity = 'short' | 'standard' | 'long';
 export type EngineType = 'local-onnx' | 'local-rule' | 'openai-compatible' | 'spacy';
 export type HighlightStyle = 'background' | 'underline';
 export type OnnxLevelMode = 'auto' | 'fine' | 'coarse';
-export type ResolvedOnnxLevelMode = 'fine' | 'coarse';
+export type ResolvedOnnxLevelMode = OnnxLevelMode;
 export type OnnxLang =
   | 'auto'
   | 'en'

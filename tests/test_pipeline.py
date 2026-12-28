@@ -17,7 +17,7 @@ from chunker.schema import (
     to_utf16_spans,
     write_jsonl,
 )
-from chunker.teacher_b import run_batch
+from chunker.teacher_b import call_chat_completion, run_batch
 from chunker.validator import (
     compare_teachers,
     parse_marked,
@@ -361,6 +361,54 @@ def test_teacher_b_dry_run_and_idempotent_resume(tmp_path: Path) -> None:
     assert plan["pending_total"] == 1
     assert plan["selected_for_run"] == 1
     assert not out.exists()
+
+
+def test_teacher_b_reasoning_effort_and_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+    from openai import APIStatusError
+    from types import SimpleNamespace
+    import chunker.teacher_b as tb
+
+    seen_kwargs: list[dict] = []
+
+    def _make_resp(content: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=content))],
+            usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5, total_tokens=15),
+        )
+
+    class _FakeClient:
+        def __init__(self, fail_reasoning: bool) -> None:
+            self.fail_reasoning = fail_reasoning
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+
+        def _create(self, **kwargs):
+            seen_kwargs.append(dict(kwargs))
+            if self.fail_reasoning and "reasoning_effort" in kwargs:
+                req = httpx.Request("POST", "http://127.0.0.1:8000/v1/chat/completions")
+                resp = httpx.Response(400, request=req, text="unsupported reasoning_effort")
+                raise APIStatusError("bad request", response=resp, body=None)
+            return _make_resp("ok| text")
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(tb, "_build_client", lambda *a, **kw: _FakeClient(fail_reasoning=False))
+    content, usage, accepted = call_chat_completion([{"role": "user", "content": "hi"}])
+    assert content == "ok| text"
+    assert usage == {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+    assert accepted is True
+    assert seen_kwargs[-1]["reasoning_effort"] == "none"
+    assert "extra_body" not in seen_kwargs[-1]
+
+    seen_kwargs.clear()
+    monkeypatch.setattr(tb, "_build_client", lambda *a, **kw: _FakeClient(fail_reasoning=True))
+    content2, _, accepted2 = call_chat_completion([{"role": "user", "content": "hi"}])
+    assert content2 == "ok| text"
+    assert accepted2 is False
+    assert len(seen_kwargs) == 2
+    assert seen_kwargs[0]["reasoning_effort"] == "none"
+    assert "reasoning_effort" not in seen_kwargs[1]
 
 
 def test_tier1_seed_golden_passes_20_of_20_and_matches_review() -> None:

@@ -10,11 +10,13 @@ from chunker.inference import (
     WindowSpec,
     align_char_breaks_to_tokens,
     compute_windows,
+    decode_probs_to_breaks_dp,
     decode_token_predictions_to_breaks,
     merge_window_breaks,
     stitch_window_labels,
+    stitch_window_probs,
 )
-from chunker.schema import to_utf16_spans
+from chunker.schema import iter_chunks, to_utf16_spans
 from chunker.validator import validate_record
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -332,3 +334,186 @@ def test_standalone_colab_scripts_helpers_match_core_contracts() -> None:
     assert eval_res["overall"]["macro_f1"] == pytest.approx(1.0 / 3.0, abs=1e-5)
     assert eval_res["overall"]["hard_violation_rate"] == 1.0
     assert "SENTENCE_END_LEVEL_1" in eval_res["overall"]["violation_breakdown"]
+
+
+def _word_offsets(text: str) -> list[tuple[int, int]]:
+    offsets: list[tuple[int, int]] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i].isspace():
+            i += 1
+            continue
+        j = i
+        while j < n and not text[j].isspace():
+            j += 1
+        offsets.append((i, j))
+        i = j
+    return offsets
+
+
+def test_decode_probs_to_breaks_dp_three_tiers_strict_ordering() -> None:
+    text = (
+        "Although the initial prototype was noticeably slow on older laptops, "
+        "the engineering team redesigned the entire streaming pipeline from first principles "
+        "and cut end-to-end latency by sixty percent while preserving full multilingual accuracy."
+    )
+    offsets = _word_offsets(text)
+    probs: list[tuple[float, float, float]] = [(0.90, 0.05, 0.05) for _ in offsets]
+    prob_overrides = {
+        "prototype": (0.19, 0.76, 0.05),
+        "slow": (0.07, 0.85, 0.08),
+        "laptops,": (0.05, 0.11, 0.84),
+        "team": (0.70, 0.26, 0.04),
+        "redesigned": (0.14, 0.80, 0.06),
+        "pipeline": (0.06, 0.85, 0.09),
+        "principles": (0.05, 0.84, 0.11),
+        "latency": (0.10, 0.83, 0.07),
+        "percent": (0.07, 0.85, 0.08),
+    }
+    for idx, (s, e) in enumerate(offsets):
+        word = text[s:e]
+        if word in prob_overrides:
+            probs[idx] = prob_overrides[word]
+
+    breaks_s = decode_probs_to_breaks_dp(text, offsets, probs, "en", "short")
+    breaks_m = decode_probs_to_breaks_dp(text, offsets, probs, "en", "standard")
+    breaks_l = decode_probs_to_breaks_dp(text, offsets, probs, "en", "long")
+
+    chunks_s = list(iter_chunks(text, breaks_s))
+    chunks_m = list(iter_chunks(text, breaks_m))
+    chunks_l = list(iter_chunks(text, breaks_l))
+
+    assert len(chunks_s) > len(chunks_m) > len(chunks_l) >= 2
+    for breaks in (breaks_s, breaks_m, breaks_l):
+        val = validate_record(text, breaks, "en")
+        assert val.ok, f"unexpected validator failures: {val.failures}"
+    assert all(b["level"] == 2 for b in breaks_l)
+
+
+def test_decode_probs_to_breaks_dp_long_splits_25_word_single_sentence_at_peak_prob() -> None:
+    text = (
+        "The ambitious young scientist carefully examined the rare botanical samples "
+        "collected from the northern mountain ridge before writing a comprehensive report "
+        "for the international research committee."
+    )
+    assert len(text.split()) == 26
+    offsets = _word_offsets(text)
+    probs: list[tuple[float, float, float]] = [(0.90, 0.05, 0.05) for _ in offsets]
+
+    peak_idx = next(i for i, (s, e) in enumerate(offsets) if text[s:e] == "ridge")
+    secondary_idx = next(i for i, (s, e) in enumerate(offsets) if text[s:e] == "samples")
+    probs[secondary_idx] = (0.25, 0.70, 0.05)
+    probs[peak_idx] = (0.08, 0.72, 0.20)
+
+    breaks_l = decode_probs_to_breaks_dp(text, offsets, probs, "en", "long")
+    chunks_l = [c for _, _, c, _ in iter_chunks(text, breaks_l)]
+
+    assert 2 <= len(chunks_l) <= 3
+    ridge_end = offsets[peak_idx][1]
+    assert any(b["char_idx"] == ridge_end and b["level"] == 2 for b in breaks_l)
+    assert validate_record(text, breaks_l, "en").ok
+
+
+def test_decode_probs_to_breaks_dp_zero_hard_violations_and_orphan_guards() -> None:
+    # Adversarial probabilities on dangling articles, mid-word tokens, opening punct, and sentence ends.
+    text_en = 'The quick (brown) fox jumped over a lazy dog. Next sentence starts here.'
+    offsets_en = [
+        (0, 3),    # The (dangling article -> must be blocked even with p1=0.95)
+        (4, 9),    # quick
+        (10, 11),  # ( (stranded opening punct -> must be blocked)
+        (11, 14),  # bro (mid-word -> must be blocked)
+        (14, 16),  # wn (before ')' -> snaps past ')')
+        (16, 17),  # )
+        (18, 21),  # fox
+        (22, 28),  # jumped
+        (29, 33),  # over
+        (34, 35),  # a (dangling article -> must be blocked)
+        (36, 40),  # lazy
+        (41, 44),  # dog
+        (44, 45),  # . (hard sentence end -> must fire at level 2 even with low prob)
+        (46, 50),  # Next
+        (51, 59),  # sentence
+        (60, 66),  # starts
+        (67, 71),  # here
+        (71, 72),  # .
+    ]
+    probs_en = [
+        (0.02, 0.95, 0.03),
+        (0.05, 0.85, 0.10),
+        (0.02, 0.95, 0.03),
+        (0.02, 0.95, 0.03),
+        (0.05, 0.85, 0.10),
+        (0.90, 0.05, 0.05),
+        (0.05, 0.85, 0.10),
+        (0.10, 0.80, 0.10),
+        (0.05, 0.85, 0.10),
+        (0.02, 0.95, 0.03),
+        (0.90, 0.05, 0.05),
+        (0.90, 0.05, 0.05),
+        (0.85, 0.10, 0.05),
+        (0.90, 0.05, 0.05),
+        (0.10, 0.80, 0.10),
+        (0.90, 0.05, 0.05),
+        (0.90, 0.05, 0.05),
+        (0.90, 0.05, 0.05),
+    ]
+    for gran in ("short", "standard", "long"):
+        breaks = decode_probs_to_breaks_dp(text_en, offsets_en, probs_en, "en", gran)
+        val = validate_record(text_en, breaks, "en")
+        assert val.ok, f"en/{gran} failed validation: {val.failures}"
+        assert {"char_idx": 45, "level": 2} in breaks
+
+    # Japanese bound-particle start guard (never start a chunk with を or は).
+    text_ja = "彼は新しい本を静かな図書館で読んだ。"
+    offsets_ja = [(i, i + 1) for i in range(len(text_ja))]
+    probs_ja = [(0.05, 0.90, 0.05) for _ in offsets_ja]
+    for gran in ("short", "standard", "long"):
+        breaks_ja = decode_probs_to_breaks_dp(text_ja, offsets_ja, probs_ja, "ja", gran)
+        val_ja = validate_record(text_ja, breaks_ja, "ja")
+        assert val_ja.ok, f"ja/{gran} failed validation: {val_ja.failures}"
+
+    # Chinese bound-particle start guard (never start a chunk with 的 or 了).
+    text_zh = "我们昨天在安静的图书馆里看了一本很有趣的书。"
+    offsets_zh = [(i, i + 1) for i in range(len(text_zh))]
+    probs_zh = [(0.05, 0.90, 0.05) for _ in offsets_zh]
+    for gran in ("short", "standard", "long"):
+        breaks_zh = decode_probs_to_breaks_dp(text_zh, offsets_zh, probs_zh, "zh", gran)
+        val_zh = validate_record(text_zh, breaks_zh, "zh")
+        assert val_zh.ok, f"zh/{gran} failed validation: {val_zh.failures}"
+
+
+def test_stitch_window_probs_long_paragraph_center_trust() -> None:
+    num_tokens = 1100
+    windows = compute_windows(num_tokens, window=512, stride=256, margin=64)
+    words = [f"word{i:04d}" for i in range(num_tokens)]
+    text = " ".join(words)
+    offsets: list[tuple[int, int]] = []
+    cursor = 0
+    for word in words:
+        offsets.append((cursor, cursor + len(word)))
+        cursor += len(word) + 1
+
+    true_probs: list[tuple[float, float, float]] = [
+        (0.05, 0.15, 0.80) if (i + 1) % 12 == 0 else ((0.10, 0.82, 0.08) if (i + 1) % 4 == 0 else (0.90, 0.05, 0.05))
+        for i in range(num_tokens)
+    ]
+
+    per_window_probs: list[list[tuple[float, float, float]]] = []
+    for idx, w in enumerate(windows):
+        local = list(true_probs[w.win_start : w.win_end])
+        if idx > 0:
+            for k in range(64):
+                local[k] = (0.01, 0.98, 0.01)
+        if idx < len(windows) - 1:
+            for k in range(len(local) - 64, len(local)):
+                local[k] = (0.01, 0.01, 0.98)
+        per_window_probs.append(local)
+
+    stitched = stitch_window_probs(num_tokens, windows, per_window_probs)
+    assert stitched == true_probs
+
+    breaks_s = decode_probs_to_breaks_dp(text, offsets, stitched, "en", "short")
+    breaks_m = decode_probs_to_breaks_dp(text, offsets, stitched, "en", "standard")
+    breaks_l = decode_probs_to_breaks_dp(text, offsets, stitched, "en", "long")
+    assert len(breaks_s) > len(breaks_m) > len(breaks_l) > 0

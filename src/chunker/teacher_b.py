@@ -72,7 +72,7 @@ def call_chat_completion(
                 "temperature": 0.0,
             }
             if use_reasoning:
-                kwargs["extra_body"] = {"reasoning": {"effort": "none"}}
+                kwargs["reasoning_effort"] = "none"
             try:
                 resp = client.chat.completions.create(**kwargs)
                 content = (resp.choices[0].message.content or "") if resp.choices else ""
@@ -86,7 +86,7 @@ def call_chat_completion(
                 code = exc.status_code
                 if use_reasoning and code in (400, 422):
                     print(
-                        f"[teacher_b] gateway rejected reasoning parameter (HTTP {code}): {str(exc)[:300]}",
+                        f"[teacher_b] gateway rejected reasoning_effort parameter (HTTP {code}): {str(exc)[:300]}",
                         file=sys.stderr,
                     )
                     use_reasoning = False
@@ -237,6 +237,8 @@ def annotate_record(
     }
     if "source" in record:
         trace["source"] = record["source"]
+    if "domain" in record:
+        trace["domain"] = record["domain"]
     return trace
 
 
@@ -248,6 +250,8 @@ def _to_canonical(trace: dict[str, Any]) -> dict[str, Any]:
     }
     if "source" in trace:
         out["source"] = trace["source"]
+    if "domain" in trace:
+        out["domain"] = trace["domain"]
     out["text"] = trace["text"]
     out["breaks"] = trace["breaks"]
     return out

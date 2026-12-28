@@ -3,19 +3,171 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 import json
+import math
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from .schema import (
     SPACED_LANGS,
     SUPPORTED_LANGS,
+    UNSPACED_LANGS,
     Break,
     iter_chunks,
     to_utf16_spans,
 )
-from .validator import CLOSING_PUNCT, UNAMBIGUOUS_OPENING_PUNCT
+from .validator import (
+    CLAUSE_END_PUNCT,
+    CLOSING_PUNCT,
+    JA_BOUND_PARTICLES,
+    JA_CLAUSE_LEAD_BREAKS,
+    KO_BOUND_PARTICLES,
+    LANG_RULES,
+    UNAMBIGUOUS_OPENING_PUNCT,
+    ZH_BOUND_PARTICLES,
+    ZH_CONTENT_WORD_PREFIXES,
+    _is_punct_only,
+    _is_sentence_terminal,
+    _strip_edge_punct,
+)
 
 AMBIGUOUS_QUOTES: frozenset[str] = frozenset({"\"", "'"})
+GRANULARITIES: frozenset[str] = frozenset({"short", "standard", "long"})
+
+
+@dataclass(frozen=True, slots=True)
+class GranularityProfile:
+    min_len: float
+    target_len: float
+    max_len: float
+    base_split_cost: float
+    reward_p1: float
+    reward_p2: float
+    under_weight: float
+    over_weight: float
+    hard_over_weight: float
+    mid_weight: float = 0.08
+    dangling_func_penalty: float = 0.85
+    low_prob_threshold: float = 0.15
+    low_prob_penalty: float = 1.25
+
+
+DP_PROFILES: dict[str, dict[str, GranularityProfile]] = {
+    "spaced": {
+        "short": GranularityProfile(
+            min_len=2.5,
+            target_len=4.5,
+            max_len=6.0,
+            base_split_cost=0.28,
+            reward_p1=1.20,
+            reward_p2=1.80,
+            under_weight=6.0,
+            over_weight=3.5,
+            hard_over_weight=10.0,
+        ),
+        "standard": GranularityProfile(
+            min_len=4.5,
+            target_len=7.5,
+            max_len=10.0,
+            base_split_cost=0.98,
+            reward_p1=1.00,
+            reward_p2=2.10,
+            under_weight=6.0,
+            over_weight=3.5,
+            hard_over_weight=10.0,
+        ),
+        "long": GranularityProfile(
+            min_len=8.0,
+            target_len=14.0,
+            max_len=18.0,
+            base_split_cost=1.45,
+            reward_p1=0.65,
+            reward_p2=2.10,
+            under_weight=6.0,
+            over_weight=3.5,
+            hard_over_weight=10.0,
+        ),
+    },
+    "ko": {
+        "short": GranularityProfile(
+            min_len=2.0,
+            target_len=3.5,
+            max_len=5.0,
+            base_split_cost=0.28,
+            reward_p1=1.20,
+            reward_p2=1.80,
+            under_weight=6.0,
+            over_weight=3.5,
+            hard_over_weight=10.0,
+        ),
+        "standard": GranularityProfile(
+            min_len=3.5,
+            target_len=5.5,
+            max_len=8.0,
+            base_split_cost=0.98,
+            reward_p1=1.00,
+            reward_p2=2.10,
+            under_weight=6.0,
+            over_weight=3.5,
+            hard_over_weight=10.0,
+        ),
+        "long": GranularityProfile(
+            min_len=6.0,
+            target_len=10.0,
+            max_len=13.0,
+            base_split_cost=1.45,
+            reward_p1=0.65,
+            reward_p2=2.10,
+            under_weight=6.0,
+            over_weight=3.5,
+            hard_over_weight=10.0,
+        ),
+    },
+    "unspaced": {
+        "short": GranularityProfile(
+            min_len=5.0,
+            target_len=9.0,
+            max_len=13.0,
+            base_split_cost=0.28,
+            reward_p1=1.20,
+            reward_p2=1.80,
+            under_weight=6.0,
+            over_weight=3.5,
+            hard_over_weight=10.0,
+        ),
+        "standard": GranularityProfile(
+            min_len=8.0,
+            target_len=14.0,
+            max_len=19.0,
+            base_split_cost=0.98,
+            reward_p1=1.00,
+            reward_p2=2.10,
+            under_weight=6.0,
+            over_weight=3.5,
+            hard_over_weight=10.0,
+        ),
+        "long": GranularityProfile(
+            min_len=15.0,
+            target_len=26.0,
+            max_len=32.0,
+            base_split_cost=1.45,
+            reward_p1=0.65,
+            reward_p2=2.10,
+            under_weight=6.0,
+            over_weight=3.5,
+            hard_over_weight=10.0,
+        ),
+    },
+}
+
+
+@dataclass(frozen=True, slots=True)
+class _DpCandidate:
+    char_idx: int
+    p1: float
+    p2: float
+    is_sentence_end: bool
+    is_dangling_func: bool
+    is_mid_katakana: bool = False
 
 
 class WindowSpec(NamedTuple):
@@ -191,6 +343,30 @@ def stitch_window_labels(
     return stitched
 
 
+def stitch_window_probs(
+    num_tokens: int,
+    windows: Sequence[WindowSpec | tuple[int, int, int, int]],
+    window_probs: Sequence[Sequence[tuple[float, float, float]]],
+) -> list[tuple[float, float, float]]:
+    if len(windows) != len(window_probs):
+        raise ValueError("windows and window_probs must have the same length")
+    stitched: list[tuple[float, float, float]] = [(1.0, 0.0, 0.0)] * num_tokens
+    for win, probs in zip(windows, window_probs):
+        win_start, win_end, trust_start, trust_end = win
+        expected_len = win_end - win_start
+        if len(probs) != expected_len:
+            raise ValueError(
+                f"window [{win_start}, {win_end}) expected {expected_len} probs, got {len(probs)}"
+            )
+        local_start = trust_start - win_start
+        local_end = trust_end - win_start
+        stitched[trust_start:trust_end] = [
+            (float(p[0]), float(p[1]), float(p[2]))
+            for p in probs[local_start:local_end]
+        ]
+    return stitched
+
+
 def _is_closing_quote_at(text: str, idx: int) -> bool:
     n = len(text)
     if idx >= n or text[idx] not in AMBIGUOUS_QUOTES:
@@ -292,6 +468,393 @@ def decode_token_predictions_to_breaks(
             by_char_idx[idx] = int(label)
 
     return [{"char_idx": idx, "level": by_char_idx[idx]} for idx in sorted(by_char_idx)]
+
+
+def _dp_profile_for(lang: str, granularity: str) -> GranularityProfile:
+    if granularity not in GRANULARITIES:
+        raise ValueError(
+            f"unsupported granularity: {granularity!r}; expected one of {sorted(GRANULARITIES)}"
+        )
+    if lang in UNSPACED_LANGS:
+        group = "unspaced"
+    elif lang == "ko":
+        group = "ko"
+    else:
+        group = "spaced"
+    return DP_PROFILES[group][granularity]
+
+
+def _snap_token_end_to_candidate(
+    text: str,
+    te: int,
+    *,
+    is_spaced: bool,
+) -> int | None:
+    text_len = len(text)
+    idx = te
+    next_non_space = idx
+    while next_non_space < text_len and text[next_non_space].isspace():
+        next_non_space += 1
+
+    if idx < text_len and (text[idx] in CLOSING_PUNCT or _is_closing_quote_at(text, idx)):
+        idx = _advance_past_closing_punct(text, idx)
+    elif next_non_space < text_len and text[next_non_space] in CLOSING_PUNCT:
+        idx = _advance_past_closing_punct(text, next_non_space)
+
+    while idx > 0 and text[idx - 1].isspace():
+        idx -= 1
+
+    if idx <= 0 or idx >= text_len:
+        return None
+
+    check_next = idx
+    while check_next < text_len and text[check_next].isspace():
+        check_next += 1
+    if check_next < text_len and text[check_next] in CLOSING_PUNCT:
+        return None
+
+    if is_spaced and not text[idx].isspace():
+        return None
+
+    if _is_stranded_opening_punct(text, idx):
+        return None
+
+    return idx
+
+
+def _preceding_word(text: str, idx: int) -> str:
+    end = idx
+    while end > 0 and text[end - 1].isspace():
+        end -= 1
+    start = end
+    while start > 0 and not text[start - 1].isspace():
+        start -= 1
+    return text[start:end]
+
+
+def _is_dp_sentence_end(text: str, idx: int, *, is_spaced: bool) -> bool:
+    if not _is_sentence_terminal(text, idx):
+        return False
+    if is_spaced:
+        return idx < len(text) and text[idx].isspace()
+    if idx < len(text) and text[idx - 1] == "." and (
+        text[idx].isdigit() or (text[idx].isascii() and text[idx].isalpha())
+    ):
+        return False
+    return True
+
+
+def _inspect_dp_candidate(text: str, idx: int, lang: str) -> tuple[bool, bool]:
+    """Returns (is_legal, is_dangling_function_word)."""
+    text_len = len(text)
+    if idx <= 0 or idx >= text_len:
+        return False, False
+
+    if lang in SPACED_LANGS and lang != "ko":
+        prev_char = text[idx - 1]
+        if prev_char not in CLAUSE_END_PUNCT:
+            rule = LANG_RULES[lang]
+            last_word = _strip_edge_punct(_preceding_word(text, idx)).lower()
+            if last_word in rule.dangling_articles:
+                return False, False
+            if last_word in rule.orphan_stopwords:
+                return True, True
+        return True, False
+
+    next_pos = idx
+    while next_pos < text_len and text[next_pos].isspace():
+        next_pos += 1
+    if next_pos >= text_len:
+        return False, False
+
+    if lang == "ja":
+        first_ch = text[next_pos]
+        if first_ch == "を":
+            return False, False
+        if first_ch in JA_BOUND_PARTICLES:
+            prev_char = text[idx - 1]
+            if prev_char not in JA_CLAUSE_LEAD_BREAKS and prev_char not in JA_BOUND_PARTICLES:
+                return False, False
+    elif lang == "zh":
+        first_ch = text[next_pos]
+        if first_ch in ZH_BOUND_PARTICLES:
+            tail = text[next_pos : min(text_len, next_pos + 4)]
+            if not tail.startswith(ZH_CONTENT_WORD_PREFIXES):
+                return False, False
+
+    return True, False
+
+
+def _is_legal_dp_chunk(
+    text: str,
+    start: int,
+    end: int,
+    lang: str,
+    *,
+    is_whole_segment: bool,
+) -> bool:
+    stripped = text[start:end].strip()
+    if not stripped:
+        return False
+    if is_whole_segment:
+        return True
+    if _is_punct_only(stripped):
+        return False
+
+    if lang in SPACED_LANGS and lang != "ko":
+        words = stripped.split()
+        if len(words) == 1:
+            clean_word = _strip_edge_punct(words[0]).lower()
+            if clean_word in LANG_RULES[lang].orphan_stopwords:
+                return False
+    elif lang == "ko":
+        words = stripped.split()
+        if len(words) == 1:
+            clean_word = _strip_edge_punct(words[0])
+            if clean_word in KO_BOUND_PARTICLES:
+                return False
+    elif lang == "ja" and start > 0:
+        if len(stripped) == 1 and stripped[0] in JA_BOUND_PARTICLES:
+            return False
+    elif lang == "zh" and start > 0:
+        if len(stripped) == 1 and stripped[0] in ZH_BOUND_PARTICLES:
+            return False
+
+    return True
+
+
+def _build_length_prefix(text: str, lang: str) -> list[int]:
+    n = len(text)
+    prefix = [0] * (n + 1)
+    if lang in UNSPACED_LANGS:
+        acc = 0
+        for i, ch in enumerate(text):
+            if not ch.isspace():
+                acc += 1
+            prefix[i + 1] = acc
+    else:
+        acc = 0
+        in_word = False
+        for i, ch in enumerate(text):
+            if ch.isspace():
+                in_word = False
+            elif not in_word:
+                in_word = True
+                acc += 1
+            prefix[i + 1] = acc
+    return prefix
+
+
+def _chunk_length_cost(length: float, profile: GranularityProfile) -> float:
+    scale = max(1.0, 0.5 * (profile.min_len + profile.target_len))
+    mid = scale
+    if length < profile.min_len:
+        u = (profile.min_len - length) / scale
+        base = profile.mid_weight * ((mid - profile.min_len) / scale) ** 2
+        return base + profile.under_weight * (u * u)
+    if length <= profile.target_len:
+        d = (length - mid) / scale
+        return profile.mid_weight * (d * d)
+    base_mid = profile.mid_weight * ((profile.target_len - mid) / scale) ** 2
+    if length <= profile.max_len:
+        v = (length - profile.target_len) / scale
+        return base_mid + profile.over_weight * (v * v)
+    v_max = (profile.max_len - profile.target_len) / scale
+    w = (length - profile.max_len) / scale
+    return (
+        base_mid
+        + profile.over_weight * (v_max * v_max)
+        + profile.hard_over_weight * (w * w)
+    )
+
+
+def _solve_segment_dp(
+    text: str,
+    seg_start: int,
+    seg_end: int,
+    interior: Sequence[_DpCandidate],
+    len_prefix: Sequence[int],
+    lang: str,
+    profile: GranularityProfile,
+) -> list[_DpCandidate]:
+    if not interior:
+        return []
+
+    positions = [seg_start, *(c.char_idx for c in interior), seg_end]
+    m = len(positions)
+    dp = [math.inf] * m
+    prev = [-1] * m
+    dp[0] = 0.0
+
+    # Precompute split cost for interior nodes 1..m-2 (endpoints have 0 split cost).
+    split_costs = [0.0] * m
+    for idx_in_pos, cand in enumerate(interior, start=1):
+        p_break = cand.p1 + cand.p2
+        cost = (
+            profile.base_split_cost
+            - profile.reward_p1 * cand.p1
+            - profile.reward_p2 * cand.p2
+        )
+        if p_break < profile.low_prob_threshold:
+            cost += profile.low_prob_penalty
+        if cand.is_dangling_func:
+            cost += profile.dangling_func_penalty
+        if cand.is_mid_katakana and p_break < 0.35:
+            cost += 1.5
+        split_costs[idx_in_pos] = cost
+
+    prune_len = profile.max_len * 2.5
+
+    for j in range(1, m):
+        end_char = positions[j]
+        best_cost = math.inf
+        best_i = -1
+        for i in range(j - 1, -1, -1):
+            if math.isinf(dp[i]):
+                continue
+            start_char = positions[i]
+            chunk_len = float(len_prefix[end_char] - len_prefix[start_char])
+            if best_i != -1 and chunk_len > prune_len:
+                break
+            is_whole = i == 0 and j == m - 1
+            if not _is_legal_dp_chunk(
+                text, start_char, end_char, lang, is_whole_segment=is_whole
+            ):
+                continue
+            cand_cost = dp[i] + _chunk_length_cost(chunk_len, profile) + split_costs[j]
+            if cand_cost < best_cost:
+                best_cost = cand_cost
+                best_i = i
+        dp[j] = best_cost
+        prev[j] = best_i
+
+    if prev[m - 1] == -1:
+        return []
+
+    chosen_nodes: list[int] = []
+    cur = prev[m - 1]
+    while cur > 0:
+        chosen_nodes.append(cur)
+        cur = prev[cur]
+    chosen_nodes.reverse()
+    return [interior[node - 1] for node in chosen_nodes]
+
+
+def decode_probs_to_breaks_dp(
+    text: str,
+    offsets: Sequence[tuple[int, int]],
+    probs: Sequence[tuple[float, float, float]],
+    lang: str,
+    granularity: str = "standard",
+    *,
+    special_tokens_mask: Sequence[int] | None = None,
+) -> list[dict[str, int]]:
+    if lang not in SUPPORTED_LANGS:
+        raise ValueError(f"unsupported lang: {lang}")
+    profile = _dp_profile_for(lang, granularity)
+    if len(offsets) != len(probs):
+        raise ValueError("offsets and probs must have the same length")
+    if special_tokens_mask is not None and len(special_tokens_mask) != len(offsets):
+        raise ValueError("special_tokens_mask length must match offsets length")
+
+    text_len = len(text)
+    if text_len == 0 or not text.strip():
+        return []
+
+    is_spaced = lang in SPACED_LANGS
+    raw_by_idx: dict[int, tuple[float, float]] = {}
+
+    for tok_idx, (offset, prob) in enumerate(zip(offsets, probs)):
+        if _is_special_token(offset, tok_idx, special_tokens_mask):
+            continue
+        ts, te = _trimmed_span(text, offset[0], offset[1])
+        if ts >= te:
+            continue
+
+        idx = _snap_token_end_to_candidate(text, te, is_spaced=is_spaced)
+        if idx is None:
+            continue
+
+        p1 = max(0.0, min(1.0, float(prob[1])))
+        p2 = max(0.0, min(1.0, float(prob[2])))
+        prev_pair = raw_by_idx.get(idx)
+        if prev_pair is None or (p1 + p2, p2) > (prev_pair[0] + prev_pair[1], prev_pair[1]):
+            raw_by_idx[idx] = (p1, p2)
+
+    if not raw_by_idx:
+        return []
+
+    candidates: list[_DpCandidate] = []
+    for idx in sorted(raw_by_idx):
+        p1, p2 = raw_by_idx[idx]
+        is_sent_end = _is_dp_sentence_end(text, idx, is_spaced=is_spaced)
+        if is_sent_end:
+            candidates.append(
+                _DpCandidate(
+                    char_idx=idx,
+                    p1=p1,
+                    p2=p2,
+                    is_sentence_end=True,
+                    is_dangling_func=False,
+                )
+            )
+            continue
+        is_legal, is_dangling_func = _inspect_dp_candidate(text, idx, lang)
+        if not is_legal:
+            continue
+        is_mid_katakana = (
+            lang == "ja"
+            and 0x30A0 <= ord(text[idx - 1]) <= 0x30FF
+            and 0x30A0 <= ord(text[idx]) <= 0x30FF
+        )
+        candidates.append(
+            _DpCandidate(
+                char_idx=idx,
+                p1=p1,
+                p2=p2,
+                is_sentence_end=False,
+                is_dangling_func=is_dangling_func,
+                is_mid_katakana=is_mid_katakana,
+            )
+        )
+
+    if not candidates:
+        return []
+
+    len_prefix = _build_length_prefix(text, lang)
+
+    # Partition by hard sentence ends so every sentence boundary always fires at level 2.
+    chosen: list[_DpCandidate] = []
+    seg_start = 0
+    seg_interior: list[_DpCandidate] = []
+    for cand in candidates:
+        if cand.is_sentence_end:
+            chosen.extend(
+                _solve_segment_dp(
+                    text, seg_start, cand.char_idx, seg_interior, len_prefix, lang, profile
+                )
+            )
+            chosen.append(cand)
+            seg_start = cand.char_idx
+            seg_interior = []
+        else:
+            seg_interior.append(cand)
+
+    if seg_start < text_len:
+        chosen.extend(
+            _solve_segment_dp(
+                text, seg_start, text_len, seg_interior, len_prefix, lang, profile
+            )
+        )
+
+    result: list[dict[str, int]] = []
+    for cand in chosen:
+        if cand.is_sentence_end or granularity == "long" or (cand.p2 >= cand.p1 and cand.p2 >= 0.15):
+            level = 2
+        else:
+            level = 1
+        result.append({"char_idx": cand.char_idx, "level": level})
+    return result
 
 
 def merge_window_breaks(
@@ -403,7 +966,7 @@ class OnnxChunker:
             return int(enc.ids[0]), int(enc.ids[-1])
         return None, None
 
-    def _run_window(self, token_ids: Sequence[int]) -> list[int]:
+    def _run_window_logits(self, token_ids: Sequence[int]) -> Any:
         np = self._np
         prefix = [self.cls_token_id] if self.cls_token_id is not None else []
         suffix = [self.sep_token_id] if self.sep_token_id is not None else []
@@ -420,16 +983,37 @@ class OnnxChunker:
         logits = self.session.run(None, feeds)[0][0]
         if self.temperature != 1.0:
             logits = logits / self.temperature
-        adjusted = logits + self.label_biases
-        pred_ids = np.argmax(adjusted, axis=-1).tolist()
 
         start_idx = len(prefix)
-        end_idx = len(pred_ids) - len(suffix)
-        return [int(x) for x in pred_ids[start_idx:end_idx]]
+        end_idx = len(logits) - len(suffix)
+        return logits[start_idx:end_idx]
 
-    def predict(self, text: str, lang: str) -> dict[str, Any]:
+    def _run_window(self, token_ids: Sequence[int]) -> list[int]:
+        np = self._np
+        logits = self._run_window_logits(token_ids)
+        adjusted = logits + self.label_biases
+        return [int(x) for x in np.argmax(adjusted, axis=-1).tolist()]
+
+    def _run_window_probs(self, token_ids: Sequence[int]) -> list[tuple[float, float, float]]:
+        np = self._np
+        logits = self._run_window_logits(token_ids)
+        shifted = logits - np.max(logits, axis=-1, keepdims=True)
+        exps = np.exp(shifted)
+        probs = exps / np.sum(exps, axis=-1, keepdims=True)
+        return [(float(row[0]), float(row[1]), float(row[2])) for row in probs.tolist()]
+
+    def predict(
+        self,
+        text: str,
+        lang: str,
+        granularity: str | None = None,
+    ) -> dict[str, Any]:
         if lang not in SUPPORTED_LANGS:
             raise ValueError(f"unsupported lang: {lang}")
+        if granularity is not None and granularity not in GRANULARITIES:
+            raise ValueError(
+                f"unsupported granularity: {granularity!r}; expected one of {sorted(GRANULARITIES)}"
+            )
         if not text or not text.strip():
             return {
                 "lang": lang,
@@ -465,17 +1049,31 @@ class OnnxChunker:
             stride=effective_stride,
             margin=effective_margin,
         )
-        window_labels = [
-            self._run_window(token_ids[w.win_start : w.win_end])
-            for w in windows
-        ]
-        stitched_labels = stitch_window_labels(len(token_ids), windows, window_labels)
-        breaks = decode_token_predictions_to_breaks(
-            text,
-            offsets,
-            stitched_labels,
-            lang,
-        )
+        if granularity is None:
+            window_labels = [
+                self._run_window(token_ids[w.win_start : w.win_end])
+                for w in windows
+            ]
+            stitched_labels = stitch_window_labels(len(token_ids), windows, window_labels)
+            breaks = decode_token_predictions_to_breaks(
+                text,
+                offsets,
+                stitched_labels,
+                lang,
+            )
+        else:
+            window_probs = [
+                self._run_window_probs(token_ids[w.win_start : w.win_end])
+                for w in windows
+            ]
+            stitched_probs = stitch_window_probs(len(token_ids), windows, window_probs)
+            breaks = decode_probs_to_breaks_dp(
+                text,
+                offsets,
+                stitched_probs,
+                lang,
+                granularity,
+            )
         chunks = [
             {"start": s, "end": e, "text": chunk_text, "end_level": end_level}
             for s, e, chunk_text, end_level in iter_chunks(text, breaks)

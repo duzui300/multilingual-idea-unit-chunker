@@ -22,16 +22,30 @@ def _utf16_slice(text: str, start_utf16: int, end_utf16: int) -> str:
 
 
 class _StubChunker:
-    def __init__(self, breaks_by_text: dict[str, list[dict[str, int]]]) -> None:
+    def __init__(
+        self,
+        breaks_by_text: dict[str, list[dict[str, int]]],
+        breaks_by_granularity: dict[tuple[str, str], list[dict[str, int]]] | None = None,
+    ) -> None:
         self.breaks_by_text = breaks_by_text
-        self.calls: list[tuple[str, str]] = []
+        self.breaks_by_granularity = breaks_by_granularity or {}
+        self.calls: list[tuple[str, str, str | None]] = []
 
-    def predict(self, text: str, lang: str) -> dict[str, Any]:
-        self.calls.append((text, lang))
+    def predict(
+        self,
+        text: str,
+        lang: str,
+        granularity: str | None = None,
+    ) -> dict[str, Any]:
+        self.calls.append((text, lang, granularity))
+        if granularity is not None and (text, granularity) in self.breaks_by_granularity:
+            breaks = list(self.breaks_by_granularity[(text, granularity)])
+        else:
+            breaks = list(self.breaks_by_text.get(text, []))
         return {
             "lang": lang,
             "text": text,
-            "breaks": list(self.breaks_by_text.get(text, [])),
+            "breaks": breaks,
         }
 
 
@@ -92,6 +106,7 @@ def test_filter_breaks_by_mode_and_utf16_emoji_formatting() -> None:
     fine = format_chunk_response(text, raw_breaks, lang="en", level_mode="fine", latency_ms=12.345)
     assert fine["lang"] == "en"
     assert fine["level_mode"] == "fine"
+    assert fine["mode"] == "fine"
     assert fine["latency_ms"] == 12.35
     assert fine["breaks"] == raw_breaks
     assert len(fine["chunks"]) == 3
@@ -121,6 +136,7 @@ def test_filter_breaks_by_mode_and_utf16_emoji_formatting() -> None:
 
     coarse = format_chunk_response(text, raw_breaks, lang="en", level_mode="coarse", latency_ms=8.0)
     assert coarse["level_mode"] == "coarse"
+    assert coarse["mode"] == "coarse"
     assert coarse["breaks"] == [{"char_idx": 23, "level": 2}]
     assert [c["text"] for c in coarse["chunks"]] == ["Read 😀 fast, stay calm.", "𠀀漢字を学ぶ。"]
     assert coarse["chunks"][0]["startOffset"] == 0
@@ -150,7 +166,22 @@ def test_http_server_health_cors_chunk_and_validation() -> None:
             ja_text: [
                 {"char_idx": 12, "level": 1},
             ],
-        }
+        },
+        breaks_by_granularity={
+            (en_text, "short"): [
+                {"char_idx": 14, "level": 1},
+                {"char_idx": 25, "level": 1},
+                {"char_idx": 40, "level": 2},
+                {"char_idx": 49, "level": 1},
+            ],
+            (en_text, "standard"): [
+                {"char_idx": 14, "level": 1},
+                {"char_idx": 40, "level": 2},
+            ],
+            (en_text, "long"): [
+                {"char_idx": 40, "level": 2},
+            ],
+        },
     )
     server = create_server(
         stub,
@@ -193,6 +224,8 @@ def test_http_server_health_cors_chunk_and_validation() -> None:
         fine_data = json.loads(raw.decode("utf-8"))
         assert fine_data["lang"] == "en"
         assert fine_data["level_mode"] == "fine"
+        assert fine_data["mode"] == "fine"
+        assert stub.calls[-1] == (en_text, "en", None)
         assert isinstance(fine_data["latency_ms"], (int, float))
         assert [c["text"] for c in fine_data["chunks"]] == [
             "Chunk Reader 😀",
@@ -204,6 +237,40 @@ def test_http_server_health_cors_chunk_and_validation() -> None:
         for chunk in fine_data["chunks"]:
             assert _utf16_slice(en_text, chunk["startOffset"], chunk["endOffset"]) == chunk["text"]
 
+        # Explicit coarse mode keeps legacy level==2 argmax filtering.
+        status, _, raw = _http_call(
+            f"{base_url}/chunk",
+            method="POST",
+            headers={"Content-Type": "application/json"},
+            body=json.dumps({"text": en_text, "lang": "en", "level_mode": "coarse"}).encode("utf-8"),
+        )
+        assert status == 200
+        explicit_coarse = json.loads(raw.decode("utf-8"))
+        assert explicit_coarse["level_mode"] == "coarse"
+        assert explicit_coarse["mode"] == "coarse"
+        assert stub.calls[-1] == (en_text, "en", None)
+        assert explicit_coarse["breaks"] == [{"char_idx": 40, "level": 2}]
+        assert len(explicit_coarse["chunks"]) == 2
+
+        # Auto (or omitted level_mode) + granularity invokes 3-tier neural DP per tier.
+        expected_counts = {"short": 5, "standard": 3, "long": 2}
+        for gran, expected_n in expected_counts.items():
+            status, _, raw = _http_call(
+                f"{base_url}/chunk",
+                method="POST",
+                headers={"Content-Type": "application/json"},
+                body=json.dumps(
+                    {"text": en_text, "lang": "en", "level_mode": "auto", "granularity": gran}
+                ).encode("utf-8"),
+            )
+            assert status == 200
+            dp_data = json.loads(raw.decode("utf-8"))
+            assert dp_data["level_mode"] == "auto"
+            assert dp_data["mode"] == f"dp:{gran}"
+            assert stub.calls[-1] == (en_text, "en", gran)
+            assert len(dp_data["chunks"]) == expected_n
+
+        # Omitted level_mode with granularity also invokes neural DP.
         status, _, raw = _http_call(
             f"{base_url}/chunk",
             method="POST",
@@ -211,20 +278,10 @@ def test_http_server_health_cors_chunk_and_validation() -> None:
             body=json.dumps({"text": en_text, "lang": "en", "granularity": "long"}).encode("utf-8"),
         )
         assert status == 200
-        coarse_data = json.loads(raw.decode("utf-8"))
-        assert coarse_data["level_mode"] == "coarse"
-        assert coarse_data["breaks"] == [{"char_idx": 40, "level": 2}]
-        assert len(coarse_data["chunks"]) == 2
-
-        for gran in ("short", "standard"):
-            status, _, raw = _http_call(
-                f"{base_url}/chunk",
-                method="POST",
-                headers={"Content-Type": "application/json"},
-                body=json.dumps({"text": en_text, "lang": "en", "granularity": gran}).encode("utf-8"),
-            )
-            assert status == 200
-            assert json.loads(raw.decode("utf-8"))["level_mode"] == "fine"
+        omitted_lm = json.loads(raw.decode("utf-8"))
+        assert omitted_lm["level_mode"] == "auto"
+        assert omitted_lm["mode"] == "dp:long"
+        assert stub.calls[-1] == (en_text, "en", "long")
 
         status, _, raw = _http_call(
             f"{base_url}/chunk",
@@ -235,7 +292,9 @@ def test_http_server_health_cors_chunk_and_validation() -> None:
         assert status == 200
         ja_data = json.loads(raw.decode("utf-8"))
         assert ja_data["lang"] == "ja"
-        assert stub.calls[-1] == (ja_text, "ja")
+        assert ja_data["level_mode"] == "fine"
+        assert ja_data["mode"] == "fine"
+        assert stub.calls[-1] == (ja_text, "ja", None)
         assert [c["wordCount"] for c in ja_data["chunks"]] == [12, 9]
 
         invalid_bodies = [

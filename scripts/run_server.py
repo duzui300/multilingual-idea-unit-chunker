@@ -18,7 +18,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run local ONNX HTTP chunking server.")
     parser.add_argument(
         "--model-dir",
-        default="outputs/minilm_v1",
+        default="outputs/minilm_v2_pruned45k",
         help="Directory containing ONNX model, tokenizer.json, and inference_config.json.",
     )
     parser.add_argument(

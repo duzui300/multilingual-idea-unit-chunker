@@ -126,10 +126,11 @@ describe('service worker completion handler', () => {
 });
 
 describe('service worker local ONNX handlers', () => {
-  it('routes chunk-reader:onnx-chunk to the stored loopback endpoint', async () => {
+  it('routes chunk-reader:onnx-chunk with auto level_mode and granularity to the stored loopback endpoint', async () => {
     const payload = {
       lang: 'en',
-      level_mode: 'fine',
+      level_mode: 'auto',
+      mode: 'dp:short',
       latency_ms: 3.5,
       chunks: [{ text: 'Hello world', startOffset: 0, endOffset: 11, wordCount: 2, endLevel: 2 }]
     };
@@ -144,8 +145,8 @@ describe('service worker local ONNX handlers', () => {
     const response = await invokeOnnxChunk({
       text: 'Hello world',
       lang: 'auto',
-      level_mode: 'fine',
-      granularity: 'standard'
+      level_mode: 'auto',
+      granularity: 'short'
     });
 
     expect(response).toEqual({ ok: true, data: payload });
@@ -156,8 +157,8 @@ describe('service worker local ONNX handlers', () => {
     expect(JSON.parse(init.body as string)).toEqual({
       text: 'Hello world',
       lang: 'auto',
-      level_mode: 'fine',
-      granularity: 'standard'
+      level_mode: 'auto',
+      granularity: 'short'
     });
   });
 

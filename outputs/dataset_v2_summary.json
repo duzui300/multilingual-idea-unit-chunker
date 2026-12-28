@@ -1,0 +1,108 @@
+{
+  "v1_train_raw_merged": 1116,
+  "v2_teacher_b_valid": 5354,
+  "v2_splits_raw": {
+    "train": 4505,
+    "val": 454,
+    "test": 395
+  },
+  "train_v2_packed_plus_single": 6692,
+  "val_v2_count": 454,
+  "test_v2_count": 395,
+  "docs": {
+    "train_v2": 1570,
+    "val_v2": 121,
+    "test_v2": 121
+  },
+  "domains": {
+    "train_v2_raw": {
+      "wikipedia": 3068,
+      "wikinews": 933,
+      "wikivoyage": 814,
+      "wikibooks": 806
+    },
+    "val_v2": {
+      "wikinews": 110,
+      "wikipedia": 207,
+      "wikivoyage": 69,
+      "wikibooks": 68
+    },
+    "test_v2": {
+      "wikipedia": 214,
+      "wikinews": 56,
+      "wikibooks": 62,
+      "wikivoyage": 63
+    }
+  },
+  "bad_counts": {
+    "train_v2": 0,
+    "val_v2": 0,
+    "test_v2": 0
+  },
+  "train_v2_summary": {
+    "count": 6692,
+    "total_chunks": 106566,
+    "total_breaks": 99874,
+    "chunk_len_chars": {
+      "mean": 20.244,
+      "median": 19.0,
+      "p95": 41.0
+    },
+    "chunk_len_words": {
+      "mean": 3.307,
+      "median": 3.0,
+      "p95": 6.0
+    },
+    "level_counts": {
+      "level_1": 67854,
+      "level_2": 32020
+    },
+    "level_1_ratio": 0.6794,
+    "level_2_ratio": 0.3206,
+    "non_sentence_punct_level_2_share": 0.577
+  },
+  "val_v2_summary": {
+    "count": 454,
+    "total_chunks": 6125,
+    "total_breaks": 5671,
+    "chunk_len_chars": {
+      "mean": 21.48,
+      "median": 20.0,
+      "p95": 42.0
+    },
+    "chunk_len_words": {
+      "mean": 3.472,
+      "median": 3.0,
+      "p95": 7.0
+    },
+    "level_counts": {
+      "level_1": 3858,
+      "level_2": 1813
+    },
+    "level_1_ratio": 0.6803,
+    "level_2_ratio": 0.3197,
+    "non_sentence_punct_level_2_share": 0.6034
+  },
+  "test_v2_summary": {
+    "count": 395,
+    "total_chunks": 5246,
+    "total_breaks": 4851,
+    "chunk_len_chars": {
+      "mean": 20.281,
+      "median": 19.0,
+      "p95": 41.0
+    },
+    "chunk_len_words": {
+      "mean": 3.334,
+      "median": 3.0,
+      "p95": 7.0
+    },
+    "level_counts": {
+      "level_1": 3278,
+      "level_2": 1573
+    },
+    "level_1_ratio": 0.6757,
+    "level_2_ratio": 0.3243,
+    "non_sentence_punct_level_2_share": 0.5588
+  }
+}

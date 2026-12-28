@@ -584,15 +584,32 @@ def decode_from_logits(
     logits_and_offsets: Sequence[tuple[Any, list[tuple[int, int]]]],
     label_biases: Sequence[float] = (0.0, 0.0, 0.0),
 ) -> list[list[dict[str, int]]]:
-    import numpy as np
+    try:
+        import numpy as np
+    except ImportError:
+        np = None  # type: ignore[assignment]
 
-    bias_arr = np.asarray(label_biases, dtype=np.float32)
+    b0, b1, b2 = float(label_biases[0]), float(label_biases[1]), float(label_biases[2])
+    bias_arr = np.asarray(label_biases, dtype=np.float32) if np is not None else None
     decoded: list[list[dict[str, int]]] = []
     for rec, (logits, offsets) in zip(records, logits_and_offsets):
         if len(offsets) == 0:
             decoded.append([])
             continue
-        pred_ids = np.argmax(logits + bias_arr, axis=-1).tolist()
+        if np is not None and not isinstance(logits, (list, tuple)):
+            pred_ids = np.argmax(logits + bias_arr, axis=-1).tolist()
+        else:
+            pred_ids = []
+            for row in logits:
+                v0 = float(row[0]) + b0
+                v1 = float(row[1]) + b1
+                v2 = float(row[2]) + b2
+                if v1 >= v0 and v1 >= v2:
+                    pred_ids.append(1)
+                elif v2 >= v0 and v2 >= v1:
+                    pred_ids.append(2)
+                else:
+                    pred_ids.append(0)
         decoded.append(
             decode_token_predictions_to_breaks(rec["text"], offsets, pred_ids, rec["lang"])
         )
@@ -602,42 +619,93 @@ def decode_from_logits(
 def tune_label_biases(
     records: Sequence[dict[str, Any]],
     logits_and_offsets: Sequence[tuple[Any, list[tuple[int, int]]]],
+    *,
+    min_b2: float = -0.6,
 ) -> dict[str, Any]:
     raw_preds = decode_from_logits(records, logits_and_offsets, (0.0, 0.0, 0.0))
     raw_eval = evaluate_predictions(records, raw_preds)
     raw_macro = float(raw_eval["overall"]["macro_f1"])
+    raw_l2_recall = float(raw_eval["overall"]["level_2"]["recall"])
 
     best_biases = [0.0, 0.0, 0.0]
     best_macro = raw_macro
+    best_l2_recall = raw_l2_recall
 
-    # Coarse grid then local refinement over (bias_1, bias_2) to correct class-weight prior shift.
-    coarse = [round(-1.5 + 0.25 * k, 4) for k in range(13)]
-    for b1 in coarse:
-        for b2 in coarse:
+    coarse_b1 = [round(-1.5 + 0.25 * k, 4) for k in range(13)]
+    coarse_b2_set = {round(b, 4) for b in coarse_b1 if b >= min_b2 - 1e-9}
+    coarse_b2_set.add(round(float(min_b2), 4))
+    coarse_b2 = sorted(coarse_b2_set)
+
+    for b1 in coarse_b1:
+        for b2 in coarse_b2:
             preds = decode_from_logits(records, logits_and_offsets, (0.0, b1, b2))
-            macro = float(evaluate_predictions(records, preds)["overall"]["macro_f1"])
+            ev = evaluate_predictions(records, preds)["overall"]
+            macro = float(ev["macro_f1"])
             if macro > best_macro + 1e-6:
                 best_macro = macro
                 best_biases = [0.0, b1, b2]
+                best_l2_recall = float(ev["level_2"]["recall"])
 
     center_b1, center_b2 = best_biases[1], best_biases[2]
     fine_b1 = [round(center_b1 + 0.05 * k, 4) for k in range(-4, 5)]
-    fine_b2 = [round(center_b2 + 0.05 * k, 4) for k in range(-4, 5)]
+    fine_b2 = sorted(
+        {
+            round(max(float(min_b2), center_b2 + 0.05 * k), 4)
+            for k in range(-4, 5)
+        }
+    )
     for b1 in fine_b1:
         for b2 in fine_b2:
             preds = decode_from_logits(records, logits_and_offsets, (0.0, b1, b2))
-            macro = float(evaluate_predictions(records, preds)["overall"]["macro_f1"])
+            ev = evaluate_predictions(records, preds)["overall"]
+            macro = float(ev["macro_f1"])
             if macro > best_macro + 1e-6:
                 best_macro = macro
                 best_biases = [0.0, b1, b2]
+                best_l2_recall = float(ev["level_2"]["recall"])
 
     return {
         "label_biases": best_biases,
         "temperature": 1.0,
+        "min_b2_guard": round(float(min_b2), 4),
         "val_macro_f1_raw": raw_macro,
         "val_macro_f1_tuned": best_macro,
         "val_macro_f1_gain": round(best_macro - raw_macro, 6),
+        "val_level_2_recall_raw": raw_l2_recall,
+        "val_level_2_recall_tuned": best_l2_recall,
     }
+
+
+def _evaluate_dp_from_logits(
+    records: Sequence[dict[str, Any]],
+    logits_and_offsets: Sequence[tuple[Any, list[tuple[int, int]]]],
+) -> dict[str, Any]:
+    import numpy as np
+
+    src_dir = Path(__file__).resolve().parents[1] / "src"
+    if src_dir.is_dir() and str(src_dir) not in sys.path:
+        sys.path.insert(0, str(src_dir))
+    from chunker.inference import decode_probs_to_breaks_dp
+
+    probs_per_rec: list[list[tuple[float, float, float]]] = []
+    for _, (logits, offsets) in zip(records, logits_and_offsets):
+        if len(offsets) == 0:
+            probs_per_rec.append([])
+            continue
+        arr = np.asarray(logits, dtype=np.float32)
+        shifted = arr - np.max(arr, axis=-1, keepdims=True)
+        exps = np.exp(shifted)
+        probs = exps / np.sum(exps, axis=-1, keepdims=True)
+        probs_per_rec.append([(float(r[0]), float(r[1]), float(r[2])) for r in probs.tolist()])
+
+    results: dict[str, Any] = {}
+    for gran in ("short", "standard", "long"):
+        preds = [
+            decode_probs_to_breaks_dp(rec["text"], offsets, probs, rec["lang"], gran)
+            for rec, (_, offsets), probs in zip(records, logits_and_offsets, probs_per_rec)
+        ]
+        results[gran] = evaluate_predictions(records, preds)
+    return results
 
 
 def _detect_precision(device: Any) -> dict[str, Any]:
@@ -997,22 +1065,133 @@ def _quantize_int8(fp32_path: Path, int8_path: Path) -> str:
         return f"matmul_gemm_qint8_fallback_after:{type(exc).__name__}"
 
 
-def _get_peak_rss_mb() -> float | None:
-    try:
-        import resource
+def _measure_peak_rss_mb() -> float:
+    readings: list[float] = []
 
-        raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        if sys.platform == "darwin":
-            return round(raw / (1024.0 * 1024.0), 2)
-        return round(raw / 1024.0, 2)
-    except Exception:
-        pass
-    try:
-        import psutil
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
 
-        return round(psutil.Process(os.getpid()).memory_info().rss / (1024.0 * 1024.0), 2)
-    except Exception:
+            class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+                _fields_ = [
+                    ("cb", wintypes.DWORD),
+                    ("PageFaultCount", wintypes.DWORD),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t),
+                ]
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            handle = kernel32.GetCurrentProcess()
+            counters = PROCESS_MEMORY_COUNTERS()
+            counters.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS)
+
+            get_mem = getattr(kernel32, "K32GetProcessMemoryInfo", None)
+            if get_mem is None:
+                psapi = ctypes.WinDLL("psapi", use_last_error=True)
+                get_mem = psapi.GetProcessMemoryInfo
+            get_mem.argtypes = [
+                wintypes.HANDLE,
+                ctypes.POINTER(PROCESS_MEMORY_COUNTERS),
+                wintypes.DWORD,
+            ]
+            get_mem.restype = wintypes.BOOL
+            if get_mem(handle, ctypes.byref(counters), counters.cb):
+                peak_bytes = int(counters.PeakWorkingSetSize) or int(counters.WorkingSetSize)
+                if peak_bytes > 0:
+                    readings.append(peak_bytes / (1024.0 * 1024.0))
+        except Exception:
+            pass
+    else:
+        try:
+            import resource
+
+            raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            if raw > 0:
+                if sys.platform == "darwin":
+                    readings.append(raw / (1024.0 * 1024.0))
+                else:
+                    readings.append(raw / 1024.0)
+        except Exception:
+            pass
+
+        try:
+            status_path = Path("/proc/self/status")
+            if status_path.exists():
+                for line in status_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    if line.startswith("VmHWM:"):
+                        parts = line.split()
+                        if len(parts) >= 2:
+                            kb = float(parts[1])
+                            if kb > 0:
+                                readings.append(kb / 1024.0)
+                        break
+        except Exception:
+            pass
+
+    if not readings:
+        try:
+            import psutil
+
+            mem = psutil.Process(os.getpid()).memory_info()
+            peak_bytes = int(getattr(mem, "peak_wset", 0) or mem.rss)
+            if peak_bytes > 0:
+                readings.append(peak_bytes / (1024.0 * 1024.0))
+        except Exception:
+            pass
+
+    return round(max(readings), 2) if readings else 0.0
+
+
+_get_peak_rss_mb = _measure_peak_rss_mb
+
+
+def upload_dir_to_hf(
+    output_dir: Path,
+    hf_repo: str | None,
+    hf_subdir: str | None = None,
+) -> dict[str, Any] | None:
+    if not hf_repo:
         return None
+    token = os.environ.get("HF_TOKEN", "").strip()
+    subdir = (hf_subdir or "").strip("/")
+    if not token:
+        print(
+            f"[WARN] --hf-repo={hf_repo} requested but HF_TOKEN is not set; skipping upload.",
+            flush=True,
+        )
+        return {
+            "uploaded": False,
+            "reason": "HF_TOKEN not set",
+            "repo_id": hf_repo,
+            "path_in_repo": subdir,
+        }
+
+    from huggingface_hub import HfApi
+
+    api = HfApi(token=token)
+    api.create_repo(repo_id=hf_repo, repo_type="model", exist_ok=True)
+    commit_info = api.upload_folder(
+        folder_path=str(output_dir),
+        repo_id=hf_repo,
+        path_in_repo=subdir or None,
+        repo_type="model",
+    )
+    commit_url = str(getattr(commit_info, "commit_url", commit_info))
+    print(f"Uploaded {output_dir} -> hf://{hf_repo}/{subdir} ({commit_url})", flush=True)
+    return {
+        "uploaded": True,
+        "repo_id": hf_repo,
+        "path_in_repo": subdir,
+        "commit_url": commit_url,
+    }
 
 
 def _benchmark_onnx_cpu(
@@ -1074,7 +1253,7 @@ def _benchmark_onnx_cpu(
         "file_path": str(onnx_path),
         "file_size_mb": round(onnx_path.stat().st_size / (1024.0 * 1024.0), 3),
         "load_time_ms": load_ms,
-        "peak_rss_mb": _get_peak_rss_mb(),
+        "peak_rss_mb": _measure_peak_rss_mb(),
         "latencies": latencies,
     }
 
@@ -1154,7 +1333,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--train", required=True, help="Path to train.jsonl.")
     parser.add_argument("--val", required=True, help="Path to val.jsonl.")
     parser.add_argument("--test", required=True, help="Path to test.jsonl.")
+    parser.add_argument("--extra-test", default=None, help="Optional extra test.jsonl (e.g., v1 test set for apples-to-apples comparison).")
     parser.add_argument("--golden", default=None, help="Optional path to golden.jsonl (Tier 1 seeds).")
+    parser.add_argument("--init-from", default=None, help="Optional checkpoint path to initialize weights from while recording base --model.")
     parser.add_argument("--output-dir", required=True, help="Output directory for artifacts and reports.")
     parser.add_argument("--max-length", type=int, default=512)
     parser.add_argument("--epochs", type=int, default=5)
@@ -1166,9 +1347,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--warmup-ratio", type=float, default=0.1)
     parser.add_argument("--grad-clip", type=float, default=1.0)
     parser.add_argument("--class-weights", default="1.0,2.5,3.5")
+    parser.add_argument("--min-b2", type=float, default=-0.6, help="Recall guard lower bound on level_2 bias during val calibration.")
+    parser.add_argument("--dp-eval", action="store_true", help="Also evaluate DP decoding (short/standard/long) on test/extra-test/golden.")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--export-onnx", action="store_true")
     parser.add_argument("--opset", type=int, default=17)
+    parser.add_argument("--hf-repo", default=None, help="Optional Hugging Face model repo ID for direct upload when HF_TOKEN is set.")
+    parser.add_argument("--hf-subdir", default=None, help="Optional path_in_repo subdir when uploading with --hf-repo.")
     return parser.parse_args(argv)
 
 
@@ -1198,22 +1383,27 @@ def main(argv: list[str] | None = None) -> int:
     train_records = read_jsonl(args.train)
     val_records = read_jsonl(args.val)
     test_records = read_jsonl(args.test)
+    extra_test_records = read_jsonl(args.extra_test) if args.extra_test else []
     golden_records = read_jsonl(args.golden) if args.golden else []
 
+    init_source = args.init_from or args.model
     try:
-        tokenizer = AutoTokenizer.from_pretrained(args.model, use_fast=True)
+        tokenizer = AutoTokenizer.from_pretrained(init_source, use_fast=True)
     except Exception:
-        if "Multilingual-MiniLM-L12-H384" in args.model:
-            tokenizer = AutoTokenizer.from_pretrained("FacebookAI/xlm-roberta-base", use_fast=True)
-        else:
-            raise
+        try:
+            tokenizer = AutoTokenizer.from_pretrained(args.model, use_fast=True)
+        except Exception:
+            if "Multilingual-MiniLM-L12-H384" in args.model:
+                tokenizer = AutoTokenizer.from_pretrained("FacebookAI/xlm-roberta-base", use_fast=True)
+            else:
+                raise
     if not getattr(tokenizer, "is_fast", False):
         raise RuntimeError(f"{args.model} requires a fast tokenizer for offset_mapping")
     cls_id, sep_id, pad_id = _resolve_special_ids(tokenizer)
 
     # Disable torch.compile / FlashAttn on pre-Ampere GPUs (e.g. Colab T4 sm_75) to avoid ModernBERT kernel crashes.
     force_eager_train = device.type != "cuda" or precision["sm_major"] < 8
-    model = _load_model(args.model, force_eager=force_eager_train).to(device)
+    model = _load_model(init_source, force_eager=force_eager_train).to(device)
 
     train_items = _build_train_dataset(train_records, tokenizer, args.max_length)
 
@@ -1372,11 +1562,12 @@ def main(argv: list[str] | None = None) -> int:
         args.eval_batch_size,
         class_weights_tensor=weights_tensor,
     )
-    calibration = tune_label_biases(val_records, val_logits_best)
+    calibration = tune_label_biases(val_records, val_logits_best, min_b2=args.min_b2)
     tuned_biases = calibration["label_biases"]
     print(
         f"Best epoch={best_epoch} | val_macro_f1 raw={calibration['val_macro_f1_raw']:.4f} "
-        f"-> tuned={calibration['val_macro_f1_tuned']:.4f} | biases={tuned_biases}",
+        f"-> tuned={calibration['val_macro_f1_tuned']:.4f} | biases={tuned_biases} "
+        f"| min_b2_guard={calibration['min_b2_guard']}",
         flush=True,
     )
 
@@ -1415,6 +1606,29 @@ def main(argv: list[str] | None = None) -> int:
         test_records, decode_from_logits(test_records, test_logits, tuned_biases)
     )
 
+    extra_test_logits: list[tuple[Any, list[tuple[int, int]]]] | None = None
+    extra_test_eval_raw: dict[str, Any] | None = None
+    extra_test_eval: dict[str, Any] | None = None
+    if extra_test_records:
+        extra_test_logits, _ = predict_logits_pytorch(
+            best_model,
+            tokenizer,
+            extra_test_records,
+            device,
+            precision["amp_dtype"],
+            args.max_length,
+            args.eval_batch_size,
+        )
+        extra_test_eval_raw = evaluate_predictions(
+            extra_test_records, decode_from_logits(extra_test_records, extra_test_logits)
+        )
+        extra_test_eval = evaluate_predictions(
+            extra_test_records,
+            decode_from_logits(extra_test_records, extra_test_logits, tuned_biases),
+        )
+
+    golden_logits: list[tuple[Any, list[tuple[int, int]]]] | None = None
+    golden_eval_raw: dict[str, Any] | None = None
     golden_eval: dict[str, Any] | None = None
     if golden_records:
         golden_logits, _ = predict_logits_pytorch(
@@ -1426,9 +1640,20 @@ def main(argv: list[str] | None = None) -> int:
             args.max_length,
             args.eval_batch_size,
         )
+        golden_eval_raw = evaluate_predictions(
+            golden_records, decode_from_logits(golden_records, golden_logits)
+        )
         golden_eval = evaluate_predictions(
             golden_records, decode_from_logits(golden_records, golden_logits, tuned_biases)
         )
+
+    dp_eval: dict[str, Any] | None = None
+    if args.dp_eval:
+        dp_eval = {"test": _evaluate_dp_from_logits(test_records, test_logits)}
+        if extra_test_records and extra_test_logits is not None:
+            dp_eval["extra_test"] = _evaluate_dp_from_logits(extra_test_records, extra_test_logits)
+        if golden_records and golden_logits is not None:
+            dp_eval["golden"] = _evaluate_dp_from_logits(golden_records, golden_logits)
 
     # Counterfactual comma-stripped test evaluation.
     stripped_records: list[dict[str, Any]] = []
@@ -1513,6 +1738,24 @@ def main(argv: list[str] | None = None) -> int:
             test_records, decode_from_logits(test_records, int8_test_logits, tuned_biases)
         )
 
+        fp32_extra_test_eval: dict[str, Any] | None = None
+        int8_extra_test_eval: dict[str, Any] | None = None
+        if extra_test_records:
+            fp32_extra_logits = predict_logits_onnx(
+                sess_fp32, tokenizer, extra_test_records, args.max_length
+            )
+            int8_extra_logits = predict_logits_onnx(
+                sess_int8, tokenizer, extra_test_records, args.max_length
+            )
+            fp32_extra_test_eval = evaluate_predictions(
+                extra_test_records,
+                decode_from_logits(extra_test_records, fp32_extra_logits, tuned_biases),
+            )
+            int8_extra_test_eval = evaluate_predictions(
+                extra_test_records,
+                decode_from_logits(extra_test_records, int8_extra_logits, tuned_biases),
+            )
+
         sample_texts = [r["text"] for r in test_records[:8]]
         bench_fp32 = _benchmark_onnx_cpu(fp32_path, tokenizer, sample_texts)
         bench_int8 = _benchmark_onnx_cpu(int8_path, tokenizer, sample_texts)
@@ -1527,6 +1770,8 @@ def main(argv: list[str] | None = None) -> int:
             "pytorch_vs_onnx_fp32_parity": parity_report,
             "test_eval_onnx_fp32": fp32_test_eval,
             "test_eval_onnx_int8": int8_test_eval,
+            "extra_test_eval_onnx_fp32": fp32_extra_test_eval,
+            "extra_test_eval_onnx_int8": int8_extra_test_eval,
             "macro_f1_comparison": {
                 "pytorch": pt_macro,
                 "onnx_fp32": fp32_macro,
@@ -1553,9 +1798,11 @@ def main(argv: list[str] | None = None) -> int:
     eval_report: dict[str, Any] = {
         "config": {
             "model": args.model,
+            "init_from": args.init_from,
             "train_path": args.train,
             "val_path": args.val,
             "test_path": args.test,
+            "extra_test_path": args.extra_test,
             "golden_path": args.golden,
             "max_length": args.max_length,
             "epochs": args.epochs,
@@ -1566,14 +1813,19 @@ def main(argv: list[str] | None = None) -> int:
             "weight_decay": args.weight_decay,
             "warmup_ratio": args.warmup_ratio,
             "class_weights": class_weights,
+            "min_b2_guard": args.min_b2,
+            "dp_eval": args.dp_eval,
             "seed": args.seed,
             "device": gpu_name,
             "precision": precision["mode"],
+            "hf_repo": args.hf_repo,
+            "hf_subdir": args.hf_subdir,
         },
         "dataset_sizes": {
             "train": len(train_records),
             "val": len(val_records),
             "test": len(test_records),
+            "extra_test": len(extra_test_records),
             "golden": len(golden_records),
         },
         "training": {
@@ -1588,9 +1840,14 @@ def main(argv: list[str] | None = None) -> int:
         ),
         "test_eval_raw": test_eval_raw,
         "test_eval": test_eval_tuned,
+        "extra_test_eval_raw": extra_test_eval_raw,
+        "extra_test_eval": extra_test_eval,
+        "golden_eval_raw": golden_eval_raw,
         "golden_eval": golden_eval,
+        "dp_eval": dp_eval,
         "counterfactual_comma_stripped_test": counterfactual_report,
         "onnx": onnx_report,
+        "peak_rss_mb": _measure_peak_rss_mb(),
         "total_elapsed_sec": round(time.perf_counter() - run_started, 2),
     }
 
@@ -1600,6 +1857,14 @@ def main(argv: list[str] | None = None) -> int:
         encoding="utf-8",
     )
     print(f"\nSaved complete evaluation report to {report_path}", flush=True)
+
+    if args.hf_repo:
+        hf_upload = upload_dir_to_hf(output_dir, args.hf_repo, args.hf_subdir)
+        eval_report["hf_upload"] = hf_upload
+        report_path.write_text(
+            json.dumps(eval_report, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
     return 0
 
 

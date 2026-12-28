@@ -20,7 +20,9 @@ from .schema import (
 )
 
 LATIN_LANGS: tuple[str, ...] = ("en", "es", "fr", "de", "it", "pt")
-LEVEL_MODES: frozenset[str] = frozenset({"fine", "coarse"})
+LEVEL_MODES: frozenset[str] = frozenset({"auto", "fine", "coarse"})
+EXPLICIT_LEVEL_MODES: frozenset[str] = frozenset({"fine", "coarse"})
+GRANULARITIES: frozenset[str] = frozenset({"short", "standard", "long"})
 GRANULARITY_TO_LEVEL_MODE: dict[str, str] = {
     "short": "fine",
     "standard": "fine",
@@ -147,7 +149,12 @@ _APOSTROPHE_WEIGHTS: dict[str, dict[str, float]] = {
 
 
 class ChunkerBackend(Protocol):
-    def predict(self, text: str, lang: str) -> dict[str, Any]: ...
+    def predict(
+        self,
+        text: str,
+        lang: str,
+        granularity: str | None = None,
+    ) -> dict[str, Any]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +162,8 @@ class ChunkRequest:
     text: str
     lang: str
     level_mode: str
+    granularity: str | None = None
+    mode: str = "fine"
 
 
 def _is_hangul(cp: int) -> bool:
@@ -250,31 +259,45 @@ def resolve_level_mode(
             raise ValueError(
                 f"invalid level_mode: {level_mode!r}; expected one of {sorted(LEVEL_MODES)}"
             )
+        if granularity is not None and (
+            not isinstance(granularity, str) or granularity not in GRANULARITIES
+        ):
+            raise ValueError(
+                f"invalid granularity: {granularity!r}; expected one of {sorted(GRANULARITIES)}"
+            )
         return level_mode
     if granularity is not None:
-        if not isinstance(granularity, str) or granularity not in GRANULARITY_TO_LEVEL_MODE:
+        if not isinstance(granularity, str) or granularity not in GRANULARITIES:
             raise ValueError(
-                f"invalid granularity: {granularity!r}; expected one of {sorted(GRANULARITY_TO_LEVEL_MODE)}"
+                f"invalid granularity: {granularity!r}; expected one of {sorted(GRANULARITIES)}"
             )
-        return GRANULARITY_TO_LEVEL_MODE[granularity]
+        return "auto"
     return "fine"
+
+
+def _normalize_breaks(
+    breaks: Sequence[Break | dict[str, Any]],
+) -> list[dict[str, int]]:
+    normalized: list[dict[str, int]] = []
+    for item in breaks:
+        if isinstance(item, Break):
+            char_idx, level = item.char_idx, item.level
+        else:
+            char_idx, level = int(item["char_idx"]), int(item["level"])
+        normalized.append({"char_idx": char_idx, "level": level})
+    return normalized
 
 
 def filter_breaks_by_mode(
     breaks: Sequence[Break | dict[str, Any]],
     level_mode: str = "fine",
 ) -> list[dict[str, int]]:
-    mode = resolve_level_mode(level_mode=level_mode)
-    min_level = 2 if mode == "coarse" else 1
-    filtered: list[dict[str, int]] = []
-    for item in breaks:
-        if isinstance(item, Break):
-            char_idx, level = item.char_idx, item.level
-        else:
-            char_idx, level = int(item["char_idx"]), int(item["level"])
-        if level >= min_level:
-            filtered.append({"char_idx": char_idx, "level": level})
-    return filtered
+    if not isinstance(level_mode, str) or level_mode not in EXPLICIT_LEVEL_MODES:
+        raise ValueError(
+            f"invalid level_mode: {level_mode!r}; expected one of {sorted(EXPLICIT_LEVEL_MODES)}"
+        )
+    min_level = 2 if level_mode == "coarse" else 1
+    return [item for item in _normalize_breaks(breaks) if item["level"] >= min_level]
 
 
 def _chunk_word_count(chunk_text: str, lang: str) -> int:
@@ -289,9 +312,16 @@ def format_chunk_response(
     lang: str,
     level_mode: str,
     latency_ms: float,
+    *,
+    mode: str | None = None,
 ) -> dict[str, Any]:
-    mode = resolve_level_mode(level_mode=level_mode)
-    filtered = filter_breaks_by_mode(breaks, mode)
+    resolved_level_mode = resolve_level_mode(level_mode=level_mode)
+    if resolved_level_mode == "auto":
+        filtered = _normalize_breaks(breaks)
+        resolved_mode = mode or "dp:standard"
+    else:
+        filtered = filter_breaks_by_mode(breaks, resolved_level_mode)
+        resolved_mode = mode or resolved_level_mode
     raw_chunks = iter_chunks(text, filtered)
     utf16_spans = to_utf16_spans(text, filtered)
 
@@ -309,7 +339,8 @@ def format_chunk_response(
 
     return {
         "lang": lang,
-        "level_mode": mode,
+        "level_mode": resolved_level_mode,
+        "mode": resolved_mode,
         "latency_ms": round(float(latency_ms), 2),
         "chunks": chunks,
         "breaks": filtered,
@@ -340,11 +371,26 @@ def parse_chunk_request(payload: Any) -> ChunkRequest:
     else:
         raise ValueError("invalid 'lang' field (expected string)")
 
+    raw_level_mode = payload.get("level_mode")
+    raw_granularity = payload.get("granularity")
     level_mode = resolve_level_mode(
-        level_mode=payload.get("level_mode"),
-        granularity=payload.get("granularity"),
+        level_mode=raw_level_mode,
+        granularity=raw_granularity,
     )
-    return ChunkRequest(text=text, lang=lang, level_mode=level_mode)
+    if level_mode == "auto":
+        dp_granularity = raw_granularity if isinstance(raw_granularity, str) else "standard"
+        mode = f"dp:{dp_granularity}"
+    else:
+        dp_granularity = None
+        mode = level_mode
+
+    return ChunkRequest(
+        text=text,
+        lang=lang,
+        level_mode=level_mode,
+        granularity=dp_granularity,
+        mode=mode,
+    )
 
 
 class ChunkHTTPServer(ThreadingHTTPServer):
@@ -459,7 +505,14 @@ class ChunkRequestHandler(BaseHTTPRequestHandler):
         t0 = time.perf_counter()
         try:
             with self.server.predict_lock:
-                prediction = self.server.chunker.predict(req.text, req.lang)
+                if req.granularity is not None:
+                    prediction = self.server.chunker.predict(
+                        req.text,
+                        req.lang,
+                        granularity=req.granularity,
+                    )
+                else:
+                    prediction = self.server.chunker.predict(req.text, req.lang)
             latency_ms = (time.perf_counter() - t0) * 1000.0
             response = format_chunk_response(
                 req.text,
@@ -467,6 +520,7 @@ class ChunkRequestHandler(BaseHTTPRequestHandler):
                 req.lang,
                 req.level_mode,
                 latency_ms,
+                mode=req.mode,
             )
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
