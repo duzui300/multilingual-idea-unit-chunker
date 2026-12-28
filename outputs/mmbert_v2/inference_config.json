@@ -24,5 +24,8 @@
   "stride": 256,
   "margin": 64,
   "onnx_fp32": "model_fp32.onnx",
-  "onnx_int8": "model_int8.onnx"
+  "onnx_fp16": "model_fp16.onnx",
+  "recommended_onnx": "model_fp16.onnx",
+  "onnx_int8": null,
+  "onnx_int8_note": "ModernBERT collapses under post-training INT8 (dynamic 0.1262, static QDQ 0.0000); use model_fp16.onnx for GPU/WebGPU or minilm_v2_pruned45k/model_int8.onnx for CPU."
 }
