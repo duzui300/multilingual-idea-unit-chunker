@@ -217,9 +217,12 @@ def align_char_breaks_to_tokens(
     breaks: Sequence[Break | dict[str, Any]],
     *,
     special_tokens_mask: Sequence[int] | None = None,
+    straddle_policy: str = "label",
 ) -> list[int]:
     if special_tokens_mask is not None and len(special_tokens_mask) != len(offsets):
         raise ValueError("special_tokens_mask length must match offsets length")
+    if straddle_policy not in ("label", "ignore"):
+        raise ValueError(f"unsupported straddle_policy: {straddle_policy!r}")
 
     labels: list[int] = []
     # Trimmed spans strip SentencePiece/Gemma leading spaces so char_idx maps to the
@@ -238,6 +241,8 @@ def align_char_breaks_to_tokens(
         return labels
 
     text_len = len(text)
+    exact_levels: dict[int, int] = {}
+    straddle_levels: dict[int, int] = {}
     for raw_b in breaks:
         char_idx, level = _unpack_break(raw_b)
         if level not in (1, 2):
@@ -258,9 +263,22 @@ def align_char_breaks_to_tokens(
             elif ts < c < te:
                 straddle_tok = tok_idx
 
-        chosen = exact_tok if exact_tok is not None else straddle_tok
-        if chosen is not None:
-            labels[chosen] = max(labels[chosen], level)
+        if exact_tok is not None:
+            exact_levels[exact_tok] = max(exact_levels.get(exact_tok, 0), level)
+        elif straddle_tok is not None:
+            straddle_levels[straddle_tok] = max(straddle_levels.get(straddle_tok, 0), level)
+
+    if straddle_policy == "ignore":
+        # Mask straddle-only tokens without erasing valid exact supervision on collision tokens.
+        for tok_idx in straddle_levels:
+            if tok_idx not in exact_levels:
+                labels[tok_idx] = -100
+    else:
+        for tok_idx, level in straddle_levels.items():
+            labels[tok_idx] = max(labels[tok_idx], level)
+
+    for tok_idx, level in exact_levels.items():
+        labels[tok_idx] = max(labels[tok_idx], level)
 
     return labels
 
@@ -408,6 +426,19 @@ def _is_stranded_opening_punct(text: str, idx: int) -> bool:
     return False
 
 
+def _rewind_fused_opening_punct(text: str, ts: int, te: int) -> int:
+    """Rewind a token end that lands after fused opening punctuation back to internal closing punct."""
+    idx = te
+    if not _is_stranded_opening_punct(text, idx):
+        return idx
+    k = idx
+    while k > ts and (text[k - 1].isspace() or _is_stranded_opening_punct(text, k)):
+        k -= 1
+    if k > ts and (text[k - 1] in CLOSING_PUNCT or _is_closing_quote_at(text, k - 1)):
+        return k
+    return idx
+
+
 def decode_token_predictions_to_breaks(
     text: str,
     offsets: Sequence[tuple[int, int]],
@@ -440,7 +471,7 @@ def decode_token_predictions_to_breaks(
         if ts >= te:
             continue
 
-        idx = te
+        idx = _rewind_fused_opening_punct(text, ts, te)
         # Snap past any closing punctuation directly following this token (or after spaces).
         next_non_space = idx
         while next_non_space < text_len and text[next_non_space].isspace():
@@ -489,9 +520,10 @@ def _snap_token_end_to_candidate(
     te: int,
     *,
     is_spaced: bool,
+    ts: int | None = None,
 ) -> int | None:
     text_len = len(text)
-    idx = te
+    idx = _rewind_fused_opening_punct(text, ts, te) if ts is not None else te
     next_non_space = idx
     while next_non_space < text_len and text[next_non_space].isspace():
         next_non_space += 1
@@ -771,7 +803,7 @@ def decode_probs_to_breaks_dp(
         if ts >= te:
             continue
 
-        idx = _snap_token_end_to_candidate(text, te, is_spaced=is_spaced)
+        idx = _snap_token_end_to_candidate(text, te, is_spaced=is_spaced, ts=ts)
         if idx is None:
             continue
 

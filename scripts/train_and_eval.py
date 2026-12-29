@@ -116,12 +116,30 @@ def _trimmed_span(text: str, start: int, end: int) -> tuple[int, int]:
     return ts, te
 
 
+def _rewind_fused_opening_punct(text: str, ts: int, te: int) -> int:
+    """Rewind a token end that lands after fused opening punctuation back to internal closing punct."""
+    idx = te
+    if not _is_stranded_opening_punct(text, idx):
+        return idx
+    k = idx
+    while k > ts and (text[k - 1].isspace() or _is_stranded_opening_punct(text, k)):
+        k -= 1
+    if k > ts and (text[k - 1] in CLOSING_PUNCT or _is_closing_quote_at(text, k - 1)):
+        return k
+    return idx
+
+
 def align_char_breaks_to_tokens(
     text: str,
     offsets: Sequence[tuple[int, int]],
     breaks: Sequence[dict[str, int]],
     special_tokens_mask: Sequence[int] | None = None,
+    *,
+    straddle_policy: str = "label",
 ) -> list[int]:
+    if straddle_policy not in ("label", "ignore"):
+        raise ValueError(f"unsupported straddle_policy: {straddle_policy!r}")
+
     labels: list[int] = []
     trimmed_tokens: list[tuple[int, int, int]] = []
     for tok_idx, (s, e) in enumerate(offsets):
@@ -140,6 +158,8 @@ def align_char_breaks_to_tokens(
         return labels
 
     text_len = len(text)
+    exact_levels: dict[int, int] = {}
+    straddle_levels: dict[int, int] = {}
     for b in breaks:
         c = min(int(b["char_idx"]), text_len)
         level = int(b["level"])
@@ -154,9 +174,22 @@ def align_char_breaks_to_tokens(
                 exact_tok = tok_idx
             elif ts < c < te:
                 straddle_tok = tok_idx
-        chosen = exact_tok if exact_tok is not None else straddle_tok
-        if chosen is not None:
-            labels[chosen] = max(labels[chosen], level)
+        if exact_tok is not None:
+            exact_levels[exact_tok] = max(exact_levels.get(exact_tok, 0), level)
+        elif straddle_tok is not None:
+            straddle_levels[straddle_tok] = max(straddle_levels.get(straddle_tok, 0), level)
+
+    if straddle_policy == "ignore":
+        # Mask straddle-only tokens without erasing valid exact supervision on collision tokens.
+        for tok_idx in straddle_levels:
+            if tok_idx not in exact_levels:
+                labels[tok_idx] = -100
+    else:
+        for tok_idx, level in straddle_levels.items():
+            labels[tok_idx] = max(labels[tok_idx], level)
+
+    for tok_idx, level in exact_levels.items():
+        labels[tok_idx] = max(labels[tok_idx], level)
 
     return labels
 
@@ -249,7 +282,7 @@ def decode_token_predictions_to_breaks(
         if ts >= te:
             continue
 
-        idx = te
+        idx = _rewind_fused_opening_punct(text, ts, te)
         next_non_space = idx
         while next_non_space < text_len and text[next_non_space].isspace():
             next_non_space += 1
@@ -773,6 +806,8 @@ def _build_train_dataset(
     records: Sequence[dict[str, Any]],
     tokenizer: Any,
     max_length: int,
+    *,
+    straddle_policy: str = "label",
 ) -> list[dict[str, list[int]]]:
     items: list[dict[str, list[int]]] = []
     for rec in records:
@@ -790,6 +825,7 @@ def _build_train_dataset(
             offsets,
             rec["breaks"],
             special_tokens_mask=spec_mask,
+            straddle_policy=straddle_policy,
         )
         items.append(
             {
@@ -799,6 +835,126 @@ def _build_train_dataset(
             }
         )
     return items
+
+
+def compute_steps_per_epoch(
+    num_records: int,
+    batch_size: int,
+    grad_accum: int,
+    *,
+    drop_last_group: bool = False,
+) -> int:
+    if num_records <= 0 or batch_size <= 0 or grad_accum <= 0:
+        return 0
+    eff_batch = batch_size * grad_accum
+    if drop_last_group and num_records >= eff_batch:
+        return num_records // eff_batch
+    num_batches = math.ceil(num_records / batch_size)
+    return max(1, math.ceil(num_batches / grad_accum))
+
+
+def iter_accumulation_groups(
+    batches: Sequence[Any] | Any,
+    grad_accum: int,
+    *,
+    drop_last_group: bool = False,
+    expected_batch_size: int | None = None,
+) -> list[list[Any]]:
+    if grad_accum < 1:
+        raise ValueError(f"grad_accum must be >= 1, got {grad_accum}")
+    groups: list[list[Any]] = []
+    current: list[Any] = []
+    for batch in batches:
+        current.append(batch)
+        if len(current) == grad_accum:
+            groups.append(current)
+            current = []
+    if current:
+        if not drop_last_group:
+            groups.append(current)
+        elif not groups:
+            # Never drop all data if the entire dataset is smaller than one effective batch.
+            groups.append(current)
+    if drop_last_group and expected_batch_size is not None and len(groups) > 1:
+        # Guard against a full-length group whose last mini-batch was smaller than expected_batch_size.
+        last_group = groups[-1]
+        if any(len(b["labels"]) < expected_batch_size for b in last_group):
+            groups.pop()
+    return groups
+
+
+def compute_group_weight_mass(
+    group_labels: Sequence[Any],
+    weights_tensor: Any,
+) -> Any:
+    import torch
+
+    total = torch.zeros((), dtype=torch.float32, device=weights_tensor.device)
+    for lbls in group_labels:
+        flat = lbls.reshape(-1)
+        valid = flat[flat != -100]
+        if valid.numel() > 0:
+            total = total + weights_tensor[valid.to(weights_tensor.device)].sum()
+    return total
+
+
+def run_accumulation_group(
+    model: Any,
+    group: Sequence[dict[str, Any]],
+    *,
+    loss_fn_sum: Any,
+    weights_tensor: Any,
+    optimizer: Any,
+    scheduler: Any | None,
+    device: Any,
+    amp_dtype: Any,
+    use_scaler: bool,
+    scaler: Any | None,
+    grad_clip: float,
+) -> tuple[float, float, bool]:
+    """Run one gradient accumulation group with exact weighted CrossEntropyLoss normalization."""
+    import torch
+
+    w_group = compute_group_weight_mass([b["labels"] for b in group], weights_tensor)
+    w_val = float(w_group.item())
+    if w_val <= 0.0:
+        optimizer.zero_grad(set_to_none=True)
+        return 0.0, 0.0, False
+
+    group_loss_sum = 0.0
+    for batch in group:
+        ids = batch["input_ids"].to(device, non_blocking=True)
+        mask = batch["attention_mask"].to(device, non_blocking=True)
+        lbls = batch["labels"].to(device, non_blocking=True)
+
+        if amp_dtype is not None and device.type == "cuda":
+            with torch.amp.autocast(device_type="cuda", dtype=amp_dtype):
+                logits = model(input_ids=ids, attention_mask=mask).logits
+                raw_sum = loss_fn_sum(logits.float().view(-1, 3), lbls.view(-1))
+        else:
+            logits = model(input_ids=ids, attention_mask=mask).logits
+            raw_sum = loss_fn_sum(logits.float().view(-1, 3), lbls.view(-1))
+
+        loss = raw_sum / w_group
+        if use_scaler and scaler is not None:
+            scaler.scale(loss).backward()
+        else:
+            loss.backward()
+        group_loss_sum += float(raw_sum.item())
+
+    if use_scaler and scaler is not None:
+        scaler.unscale_(optimizer)
+        torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
+        scaler.step(optimizer)
+        scaler.update()
+    else:
+        torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
+        optimizer.step()
+
+    if scheduler is not None:
+        scheduler.step()
+    optimizer.zero_grad(set_to_none=True)
+    return group_loss_sum, w_val, True
 
 
 def _resolve_special_ids(tokenizer: Any) -> tuple[int | None, int | None, int]:
@@ -902,23 +1058,25 @@ def predict_logits_pytorch(
 
     val_loss: float | None = None
     if class_weights_tensor is not None:
-        loss_fn = torch.nn.CrossEntropyLoss(
-            weight=class_weights_tensor.cpu(),
+        weights_cpu = class_weights_tensor.detach().cpu().to(torch.float32)
+        loss_fn_sum = torch.nn.CrossEntropyLoss(
+            weight=weights_cpu,
             ignore_index=-100,
+            reduction="sum",
         )
-        total_loss = 0.0
-        total_tokens = 0
+        total_loss_sum = 0.0
+        total_weight_mass = 0.0
         for rec, item, rec_logits in zip(records, encoded, stitched):
             if len(item["offsets"]) == 0:
                 continue
             gold_labels = align_char_breaks_to_tokens(rec["text"], item["offsets"], rec["breaks"])
             logits_t = torch.from_numpy(rec_logits)
             labels_t = torch.tensor(gold_labels, dtype=torch.long)
-            active = int((labels_t != -100).sum().item())
-            if active > 0:
-                total_loss += float(loss_fn(logits_t, labels_t).item()) * active
-                total_tokens += active
-        val_loss = round(total_loss / total_tokens, 6) if total_tokens else 0.0
+            valid = labels_t[labels_t != -100]
+            if valid.numel() > 0:
+                total_loss_sum += float(loss_fn_sum(logits_t, labels_t).item())
+                total_weight_mass += float(weights_cpu[valid].sum().item())
+        val_loss = round(total_loss_sum / total_weight_mass, 6) if total_weight_mass > 0.0 else 0.0
 
     result = [(stitched[i], encoded[i]["offsets"]) for i in range(len(records))]
     return result, val_loss
@@ -1342,6 +1500,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--eval-batch-size", type=int, default=32)
     parser.add_argument("--grad-accum", type=int, default=2)
+    parser.add_argument(
+        "--drop-last-group",
+        action="store_true",
+        help="Drop trailing samples that do not form a complete batch_size * grad_accum effective batch.",
+    )
+    parser.add_argument(
+        "--straddle-policy",
+        choices=("label", "ignore"),
+        default="label",
+        help="How align_char_breaks_to_tokens handles straddle-only tokens: label (default) or ignore (-100).",
+    )
     parser.add_argument("--lr", type=float, default=3e-5)
     parser.add_argument("--weight-decay", type=float, default=0.01)
     parser.add_argument("--warmup-ratio", type=float, default=0.1)
@@ -1405,7 +1574,12 @@ def main(argv: list[str] | None = None) -> int:
     force_eager_train = device.type != "cuda" or precision["sm_major"] < 8
     model = _load_model(init_source, force_eager=force_eager_train).to(device)
 
-    train_items = _build_train_dataset(train_records, tokenizer, args.max_length)
+    train_items = _build_train_dataset(
+        train_records,
+        tokenizer,
+        args.max_length,
+        straddle_policy=args.straddle_policy,
+    )
 
     def collate_train(batch: list[dict[str, list[int]]]) -> dict[str, torch.Tensor]:
         max_len = max(len(x["input_ids"]) for x in batch)
@@ -1420,10 +1594,13 @@ def main(argv: list[str] | None = None) -> int:
             labels[i, :L] = torch.tensor(item["labels"], dtype=torch.long)
         return {"input_ids": input_ids, "attention_mask": attention_mask, "labels": labels}
 
+    eff_batch_size = args.batch_size * args.grad_accum
+    drop_last_batches = bool(args.drop_last_group and len(train_items) >= eff_batch_size)
     train_loader = DataLoader(
         train_items,
         batch_size=args.batch_size,
         shuffle=True,
+        drop_last=drop_last_batches,
         collate_fn=collate_train,
     )
 
@@ -1445,7 +1622,15 @@ def main(argv: list[str] | None = None) -> int:
         },
     ]
     optimizer = torch.optim.AdamW(grouped_params, lr=args.lr)
-    steps_per_epoch = max(1, math.ceil(len(train_loader) / args.grad_accum))
+    steps_per_epoch = max(
+        1,
+        compute_steps_per_epoch(
+            len(train_items),
+            args.batch_size,
+            args.grad_accum,
+            drop_last_group=args.drop_last_group,
+        ),
+    )
     total_steps = steps_per_epoch * args.epochs
     warmup_steps = int(total_steps * args.warmup_ratio)
     scheduler = get_linear_schedule_with_warmup(
@@ -1455,7 +1640,11 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     weights_tensor = torch.tensor(class_weights, dtype=torch.float32, device=device)
-    loss_fn = torch.nn.CrossEntropyLoss(weight=weights_tensor, ignore_index=-100)
+    loss_fn_sum = torch.nn.CrossEntropyLoss(
+        weight=weights_tensor,
+        ignore_index=-100,
+        reduction="sum",
+    )
     try:
         scaler = torch.amp.GradScaler("cuda", enabled=precision["use_scaler"])
     except (AttributeError, TypeError):
@@ -1469,45 +1658,35 @@ def main(argv: list[str] | None = None) -> int:
         t_ep = time.perf_counter()
         model.train()
         optimizer.zero_grad(set_to_none=True)
-        running_loss = 0.0
-        step_count = 0
+        epoch_loss_sum = 0.0
+        epoch_weight_sum = 0.0
 
-        for batch_idx, batch in enumerate(train_loader, start=1):
-            ids = batch["input_ids"].to(device, non_blocking=True)
-            mask = batch["attention_mask"].to(device, non_blocking=True)
-            lbls = batch["labels"].to(device, non_blocking=True)
+        groups = iter_accumulation_groups(
+            train_loader,
+            args.grad_accum,
+            drop_last_group=drop_last_batches,
+            expected_batch_size=args.batch_size if drop_last_batches else None,
+        )
+        for group in groups:
+            g_loss_sum, g_weight, _ = run_accumulation_group(
+                model,
+                group,
+                loss_fn_sum=loss_fn_sum,
+                weights_tensor=weights_tensor,
+                optimizer=optimizer,
+                scheduler=scheduler,
+                device=device,
+                amp_dtype=precision["amp_dtype"],
+                use_scaler=precision["use_scaler"],
+                scaler=scaler,
+                grad_clip=args.grad_clip,
+            )
+            epoch_loss_sum += g_loss_sum
+            epoch_weight_sum += g_weight
 
-            if precision["amp_dtype"] is not None and device.type == "cuda":
-                with torch.amp.autocast(device_type="cuda", dtype=precision["amp_dtype"]):
-                    logits = model(input_ids=ids, attention_mask=mask).logits
-                    raw_loss = loss_fn(logits.float().view(-1, 3), lbls.view(-1))
-            else:
-                logits = model(input_ids=ids, attention_mask=mask).logits
-                raw_loss = loss_fn(logits.float().view(-1, 3), lbls.view(-1))
-
-            loss = raw_loss / args.grad_accum
-            if precision["use_scaler"]:
-                scaler.scale(loss).backward()
-            else:
-                loss.backward()
-
-            running_loss += float(raw_loss.item())
-            step_count += 1
-
-            is_update = (batch_idx % args.grad_accum == 0) or (batch_idx == len(train_loader))
-            if is_update:
-                if precision["use_scaler"]:
-                    scaler.unscale_(optimizer)
-                    torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
-                    scaler.step(optimizer)
-                    scaler.update()
-                else:
-                    torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
-                    optimizer.step()
-                scheduler.step()
-                optimizer.zero_grad(set_to_none=True)
-
-        avg_train_loss = round(running_loss / max(1, step_count), 6)
+        avg_train_loss = (
+            round(epoch_loss_sum / epoch_weight_sum, 6) if epoch_weight_sum > 0.0 else 0.0
+        )
         val_logits, val_loss = predict_logits_pytorch(
             model,
             tokenizer,
@@ -1808,6 +1987,8 @@ def main(argv: list[str] | None = None) -> int:
             "epochs": args.epochs,
             "batch_size": args.batch_size,
             "grad_accum": args.grad_accum,
+            "drop_last_group": args.drop_last_group,
+            "straddle_policy": args.straddle_policy,
             "effective_batch_size": args.batch_size * args.grad_accum,
             "lr": args.lr,
             "weight_decay": args.weight_decay,
