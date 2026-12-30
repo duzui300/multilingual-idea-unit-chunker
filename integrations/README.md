@@ -4,7 +4,7 @@ This model server pairs directly with **[Chunk Reader](https://github.com/duzui3
 
 ## Quick setup
 
-1. Start the local ONNX server from the root of `multilingual-semantic-chunker`:
+1. Start the local ONNX server from the root of `multilingual-idea-unit-chunker`:
 
    ```powershell
    .\scripts\start_server.ps1

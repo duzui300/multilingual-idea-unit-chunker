@@ -1,5 +1,5 @@
 [project]
-name = "multilingual-semantic-chunker"
+name = "multilingual-idea-unit-chunker"
 version = "0.3.0"
 description = "Lightweight 9-language token-level reading idea-unit chunker with ONNX Runtime server and Chunk Reader browser extension integration."
 readme = "README.md"

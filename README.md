@@ -1,8 +1,8 @@
-# Multilingual Semantic Chunker
+# Multilingual Idea-Unit Chunker
 
 Lightweight 9-language reading idea-unit chunker (`en`, `es`, `fr`, `ja`, `ko`, `de`, `zh`, `it`, `pt`) with a local ONNX Runtime HTTP server built to power the **[Chunk Reader](https://github.com/duzui300/chunk-reader)** Manifest V3 browser extension. The model predicts 3-level token boundaries (`0` no break, `1` secondary idea unit, `2` major clause or sentence boundary) over full paragraphs, decodes 3 reading granularities (`S`, `M`, `L`) via neural-probability 1D dynamic programming, and emits exact UTF-16 highlight offsets for the CSS Custom Highlight API. Unlike RAG document chunkers that split text into fixed-token windows for retrieval, this model segments prose into short semantic reading units that follow natural eye movement.
 
-The default Phase 3 (v3) serving artifact is `MiniLM v3 KD Pruned 45k` INT8 (`outputs/minilm_v3_pruned45k`), hosted with the full `v1` to `v3` checkpoint archive on **[Hugging Face (`duzui9039/multilingual-semantic-chunker`)](https://huggingface.co/duzui9039/multilingual-semantic-chunker)**. This `39.37 MB` total bundle (`37.62 MB` ONNX INT8 plus `1.75 MB` `tokenizer.json`) achieves `0.00%` hard structural violations across `1,009` held-out test records (`0.8578` v1 test, `0.8374` v2 test, `0.8295` v3 test under live BS=1 `OnnxChunker`, and `0.8405` v2 / `0.8299` v3 under batched ORT evaluation), `35.23 ms` laptop CPU P50 latency at 256 tokens, and `228.05 MB` peak RSS.
+The default Phase 3 (v3) serving artifact is `MiniLM v3 KD Pruned 45k` INT8 (`outputs/minilm_v3_pruned45k`), hosted with the full `v1` to `v3` checkpoint archive on **[Hugging Face (`duzui9039/multilingual-idea-unit-chunker`)](https://huggingface.co/duzui9039/multilingual-idea-unit-chunker)**. This `39.37 MB` total bundle (`37.62 MB` ONNX INT8 plus `1.75 MB` `tokenizer.json`) achieves `0.00%` hard structural violations across `1,009` held-out test records (`0.8578` v1 test, `0.8374` v2 test, `0.8295` v3 test under live BS=1 `OnnxChunker`, and `0.8405` v2 / `0.8299` v3 under batched ORT evaluation), `35.23 ms` laptop CPU P50 latency at 256 tokens, and `228.05 MB` peak RSS.
 
 ## Live examples
 
@@ -50,11 +50,11 @@ Phase 3 (v3) doubled training to `13,266` records by adding `6,300` fresh 100% n
 
 ## Quick start
 
-Binary `.onnx` weights and `tokenizer.json` files are hosted on **[Hugging Face (`duzui9039/multilingual-semantic-chunker`)](https://huggingface.co/duzui9039/multilingual-semantic-chunker)** (which preserves the recommended v3 serving bundles alongside the `v1` to `v3` research checkpoints). Download only the `39.37 MB` recommended CPU bundle (`v3/minilm_v3_pruned45k/`) into `hf_bundle/`, or reproduce from scratch via [Training reproduction](#training-reproduction):
+Binary `.onnx` weights and `tokenizer.json` files are hosted on **[Hugging Face (`duzui9039/multilingual-idea-unit-chunker`)](https://huggingface.co/duzui9039/multilingual-idea-unit-chunker)** (which preserves the recommended v3 serving bundles alongside the `v1` to `v3` research checkpoints). Download only the `39.37 MB` recommended CPU bundle (`v3/minilm_v3_pruned45k/`) into `hf_bundle/`, or reproduce from scratch via [Training reproduction](#training-reproduction):
 
 ```bash
 pip install -e ".[serve]" huggingface_hub
-hf download duzui9039/multilingual-semantic-chunker \
+hf download duzui9039/multilingual-idea-unit-chunker \
   v3/minilm_v3_pruned45k/model_int8.onnx \
   v3/minilm_v3_pruned45k/tokenizer.json \
   v3/minilm_v3_pruned45k/inference_config.json \
@@ -213,7 +213,7 @@ python scripts/train_and_eval.py \
 Only public tracked files appear below. Local research notes, intermediate corpora and teacher logs, large training splits (`data/train_v2.jsonl` at `6.83 MB`, `data/train_v3.jsonl` at `15.27 MB`), and binary model weights are excluded by `.gitignore`. Regenerate the tracked file list with `git ls-files`.
 
 ```text
-multilingual-semantic-chunker/
+multilingual-idea-unit-chunker/
 ├── LICENSE
 ├── README.md
 ├── pyproject.toml

@@ -2,7 +2,7 @@
 
 ## Executive abstract
 
-Foreign-language reading tools such as [Chunk Reader](https://github.com/duzui300/chunk-reader) highlight prose one natural idea unit at a time using the browser CSS Custom Highlight API. This report documents how we built, scaled, debugged, distilled, and compressed a 9-language (`en`, `es`, `fr`, `ja`, `ko`, `de`, `zh`, `it`, `pt`) token-classification chunker in [`multilingual-semantic-chunker`](https://github.com/duzui300/multilingual-semantic-chunker) (with pretrained ONNX and PyTorch weights published on [Hugging Face](https://huggingface.co/duzui9039/multilingual-semantic-chunker)) across three iterative phases.
+Foreign-language reading tools such as [Chunk Reader](https://github.com/duzui300/chunk-reader) highlight prose one natural idea unit at a time using the browser CSS Custom Highlight API. This report documents how we built, scaled, debugged, distilled, and compressed a 9-language (`en`, `es`, `fr`, `ja`, `ko`, `de`, `zh`, `it`, `pt`) token-classification chunker in [`multilingual-idea-unit-chunker`](https://github.com/duzui300/multilingual-idea-unit-chunker) (with pretrained ONNX and PyTorch weights published on [Hugging Face](https://huggingface.co/duzui9039/multilingual-idea-unit-chunker)) across three iterative phases.
 
 Starting from a Phase 1 Wikipedia baseline (`1,347` training records, `112.63 MB` dynamic INT8 ONNX model, `0.8232` batched Macro-F1 and `3.54%` hard violations on `test_v1`), we evolved the system into two verified Phase 3 deployment artifacts with `0.00%` hard structural violations across every held-out benchmark:
 
