@@ -1,6 +1,6 @@
-# Multilingual idea-unit chunker
+# Multilingual Semantic Chunker
 
-Lightweight 9-language reading idea-unit chunker (`en`, `es`, `fr`, `ja`, `ko`, `de`, `zh`, `it`, `pt`) with a local ONNX Runtime HTTP server and a Manifest V3 browser extension. The model predicts 3-level token boundaries (`0` no break, `1` secondary idea unit, `2` major clause or sentence boundary) over full paragraphs, decodes 3 reading granularities (`S`, `M`, `L`) via neural-probability 1D dynamic programming, and emits exact UTF-16 highlight offsets for the CSS Custom Highlight API. Unlike RAG document chunkers that split text into fixed-token windows for retrieval, this model segments prose into short syntactic reading units that follow natural eye movement.
+Lightweight 9-language reading idea-unit chunker (`en`, `es`, `fr`, `ja`, `ko`, `de`, `zh`, `it`, `pt`) with a local ONNX Runtime HTTP server built to power the **[Chunk Reader](https://github.com/duzui300/chunk-reader)** Manifest V3 browser extension. The model predicts 3-level token boundaries (`0` no break, `1` secondary idea unit, `2` major clause or sentence boundary) over full paragraphs, decodes 3 reading granularities (`S`, `M`, `L`) via neural-probability 1D dynamic programming, and emits exact UTF-16 highlight offsets for the CSS Custom Highlight API. Unlike RAG document chunkers that split text into fixed-token windows for retrieval, this model segments prose into short semantic reading units that follow natural eye movement.
 
 The default Phase 3 (v3) serving artifact is `MiniLM v3 KD Pruned 45k` INT8 (`outputs/minilm_v3_pruned45k`). This `39.37 MB` total bundle (`37.62 MB` ONNX INT8 plus `1.75 MB` `tokenizer.json`) achieves `0.00%` hard structural violations across `1,009` held-out test records (`0.8578` v1 test, `0.8374` v2 test, `0.8295` v3 test under live BS=1 `OnnxChunker`, and `0.8405` v2 / `0.8299` v3 under batched ORT evaluation), `35.23 ms` laptop CPU P50 latency at 256 tokens, and `228.05 MB` peak RSS.
 
@@ -24,8 +24,9 @@ The examples below come directly from `outputs/minilm_v3_pruned45k/local_bench.j
 
 ## Benchmark summary
 
-Phase 3 (v3) doubled training to `13,266` records by adding `6,300` fresh 100% non-Wikipedia paragraphs across five registers (`Wikisource`, `Wikibooks`, `Wikinews`, `Wikivoyage`, `Wikiversity`), added deterministic argmax post-guards and CJK punctuation rewind, and distilled a 278M `XLM-R-base` teacher into the 118M `MiniLM` student. Read the full reports for each phase:
+Phase 3 (v3) doubled training to `13,266` records by adding `6,300` fresh 100% non-Wikipedia paragraphs across five registers (`Wikisource`, `Wikibooks`, `Wikinews`, `Wikivoyage`, `Wikiversity`), added deterministic argmax post-guards and CJK punctuation rewind, and distilled a 278M `XLM-R-base` teacher into the 118M `MiniLM` student. Read the flagship research report and phase-by-phase evaluations:
 
+- **[docs/research-journey-and-report.md](docs/research-journey-and-report.md)** is the complete end-to-end engineering and research report covering all three phases, every major failure discovered (browser UX, ModernBERT INT8 collapse, CJK punctuation straddling, weighted gradient accumulation, and INT8 inversion), and how each issue was solved.
 - [docs/v3-evaluation-report.md](docs/v3-evaluation-report.md) documents Phase 3 five-register scaling, the hill-climbing ladder, `XLM-R-base` knowledge distillation, 45k INT8 comparison, and `0.00%` violation verification.
 - [docs/v2-evaluation-report.md](docs/v2-evaluation-report.md) documents Phase 2 multi-domain expansion, 45k vocabulary pruning, the `mmBERT-small` quantization study, and 3-tier neural DP design.
 - [docs/v1-evaluation-report.md](docs/v1-evaluation-report.md) documents the Phase 1 Wikipedia baseline and initial dual-teacher audit.
@@ -77,12 +78,13 @@ curl -X POST http://127.0.0.1:8765/chunk \
 
 `GET /health` returns the loaded model metadata and the 9 supported language codes. `POST /chunk` accepts `text`, `lang` (`auto` or one of the 9 language codes), `level_mode` (`auto`, `fine`, or `coarse`), and `granularity` (`short`, `standard`, or `long`). Passing `level_mode: "auto"` (or setting `granularity` directly) invokes 3-tier neural DP (`dp:short`, `dp:standard`, `dp:long`) and returns chunks with exact UTF-16 `startOffset` and `endOffset` values. Explicit `fine` and `coarse` modes remain available for guarded argmax decoding.
 
-### 2. Build and load the Chunk Reader browser extension
+### 2. Connect the Chunk Reader browser extension
 
-Build the Manifest V3 extension under `integrations/chunk-reader`:
+The companion Chrome and Edge extension lives in its own repository at **[duzui300/chunk-reader](https://github.com/duzui300/chunk-reader)** (v0.3.0+):
 
 ```bash
-cd integrations/chunk-reader
+git clone https://github.com/duzui300/chunk-reader.git
+cd chunk-reader
 npm install
 npm run build
 ```
@@ -90,12 +92,12 @@ npm run build
 Load the unpacked extension in Chrome or Edge (version 105 or newer):
 
 1. Open `chrome://extensions` or `edge://extensions` and turn on **Developer mode**.
-2. Click **Load unpacked** and select `integrations/chunk-reader/dist`.
-3. Open the extension popup and confirm that **Chunking engine** is set to **Local Chunk Model (ONNX)** with endpoint `http://127.0.0.1:8765`.
+2. Click **Load unpacked** and select `chunk-reader/dist`.
+3. Open the extension popup and select **Local Chunk Model (ONNX)** with endpoint `http://127.0.0.1:8765` and level mode **Auto (S/M/L Neural DP)**.
 4. Click **Test Server** to verify the connection.
 5. Open any article in one of the 9 supported languages and press `Alt+C` to start chunk highlighting.
 
-In **Auto** level mode, the floating pill buttons **S**, **M**, and **L** send `level_mode: "auto"` with `granularity: "short"`, `"standard"`, and `"long"` so each tier runs neural-probability 1D DP with distinct length targets. If you stop the local server, the extension falls back to its built-in offline rule engine. See [integrations/chunk-reader/README.md](integrations/chunk-reader/README.md) for full extension documentation.
+In **Auto** level mode, the floating pill buttons **S**, **M**, and **L** send `level_mode: "auto"` with `granularity: "short"`, `"standard"`, and `"long"` so each tier runs neural-probability 1D DP with distinct length targets. If you stop the local server, the extension falls back to its built-in offline rule engine. See [integrations/README.md](integrations/README.md) for the exact HTTP API contract and [duzui300/chunk-reader](https://github.com/duzui300/chunk-reader) for full extension documentation.
 
 ## Training reproduction
 
@@ -203,16 +205,19 @@ python scripts/train_and_eval.py \
 Only public tracked files appear below. Local research notes, intermediate corpora and teacher logs, large training splits (`data/train_v2.jsonl` at `6.83 MB`, `data/train_v3.jsonl` at `15.27 MB`), and binary model weights are excluded by `.gitignore`. Regenerate the tracked file list with `git ls-files`.
 
 ```text
-Chunk/
+multilingual-semantic-chunker/
 ├── LICENSE
 ├── README.md
 ├── pyproject.toml
 ├── .gitattributes
 ├── .gitignore
 ├── docs/
+│   ├── research-journey-and-report.md
 │   ├── v1-evaluation-report.md
 │   ├── v2-evaluation-report.md
 │   └── v3-evaluation-report.md
+├── integrations/
+│   └── README.md
 ├── src/chunker/
 │   ├── __init__.py
 │   ├── inference.py
@@ -258,68 +263,38 @@ Chunk/
 │   ├── val.jsonl
 │   ├── val_v2.jsonl
 │   └── val_v3.jsonl
-├── outputs/
-│   ├── dataset_summary.json
-│   ├── dataset_v2_summary.json
-│   ├── dataset_v3_summary.json
-│   ├── dual_teacher_audit_90.json
-│   ├── dual_teacher_audit_v2_90.json
-│   ├── dual_teacher_audit_v3_90.json
-│   ├── live_onnx_verify.json
-│   ├── smoke_parity.json
-│   ├── minilm_v1/
-│   ├── minilm_v2/
-│   ├── minilm_v2_pruned45k/
-│   ├── minilm_v3_ignore/
-│   ├── minilm_v3_kd/
-│   ├── minilm_v3_label/
-│   ├── minilm_v3_pruned45k/
-│   │   ├── inference_config.json
-│   │   ├── local_bench.json
-│   │   ├── prune_report.json
-│   │   └── seam_report.json
-│   ├── mmbert_v1/
-│   ├── mmbert_v2/
-│   ├── mmbert_v3/
-│   │   ├── eval_report.json
-│   │   ├── fp16_report.json
-│   │   └── inference_config.json
-│   ├── xlmr_v3_pruned45k/
-│   │   ├── inference_config.json
-│   │   └── prune_report.json
-│   └── xlmr_v3_teacher/
-│       └── eval_report.json
-└── integrations/chunk-reader/
-    ├── CHANGELOG.md
-    ├── LICENSE
-    ├── README.md
-    ├── manifest.json
-    ├── package.json
-    ├── package-lock.json
-    ├── tsconfig.json
-    ├── vite.config.ts
-    ├── docs/
-    ├── public/icons/
-    ├── scripts/generate-icons.mjs
-    ├── src/
-    └── tests/
+└── outputs/
+    ├── dataset_summary.json
+    ├── dataset_v2_summary.json
+    ├── dataset_v3_summary.json
+    ├── dual_teacher_audit_90.json
+    ├── dual_teacher_audit_v2_90.json
+    ├── dual_teacher_audit_v3_90.json
+    ├── live_onnx_verify.json
+    ├── smoke_parity.json
+    ├── minilm_v1/
+    ├── minilm_v2/
+    ├── minilm_v2_pruned45k/
+    ├── minilm_v3_ignore/
+    ├── minilm_v3_kd/
+    ├── minilm_v3_label/
+    ├── minilm_v3_pruned45k/
+    ├── mmbert_v1/
+    ├── mmbert_v2/
+    ├── mmbert_v3/
+    ├── xlmr_v3_pruned45k/
+    └── xlmr_v3_teacher/
 ```
 
 ## Testing
 
-Run the Python unit tests from the repository root (`51` tests across 6 files):
+Run the Python unit tests from the repository root (`51` tests across 6 files; install `.[train]` to run the PyTorch gradient-accumulation and KD tests alongside the core suite):
 
 ```bash
 pytest -v
 ```
 
-Run the Chunk Reader extension tests and production build (`73` tests across 4 files):
-
-```bash
-cd integrations/chunk-reader
-npm test
-npm run build
-```
+For browser extension tests (`74` tests across 4 files), see **[duzui300/chunk-reader](https://github.com/duzui300/chunk-reader)**.
 
 ## License and acknowledgments
 

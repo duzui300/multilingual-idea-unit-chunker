@@ -50,3 +50,5 @@ integrations/chunk-reader/dist/
 # OS files
 .DS_Store
 Thumbs.db
+
+outputs/**/tokenizer_config.json
