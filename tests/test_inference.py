@@ -8,6 +8,7 @@ import pytest
 from chunker.inference import (
     WindowPrediction,
     WindowSpec,
+    _build_length_prefix,
     align_char_breaks_to_tokens,
     compute_windows,
     decode_probs_to_breaks_dp,
@@ -17,7 +18,7 @@ from chunker.inference import (
     stitch_window_probs,
 )
 from chunker.schema import iter_chunks, to_utf16_spans
-from chunker.validator import validate_record
+from chunker.validator import is_spaced_boundary, validate_record
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -518,3 +519,142 @@ def test_stitch_window_probs_long_paragraph_center_trust() -> None:
     breaks_m = decode_probs_to_breaks_dp(text, offsets, stitched, "en", "standard")
     breaks_l = decode_probs_to_breaks_dp(text, offsets, stitched, "en", "long")
     assert len(breaks_s) > len(breaks_m) > len(breaks_l) > 0
+
+
+def test_unspaced_em_en_dash_breaks_and_hyphen_protection() -> None:
+    text = (
+        "They appear to express emotions\u2014like frustration when struggling with a "
+        "task\u2014despite no explicit mid-training work\u2013review."
+    )
+    em1 = text.index("\u2014")
+    em2 = text.index("\u2014", em1 + 1)
+    hy = text.index("-")
+    en1 = text.index("\u2013")
+
+    assert is_spaced_boundary(text, em1)
+    assert is_spaced_boundary(text, em1 + 1)
+    assert is_spaced_boundary(text, em2)
+    assert is_spaced_boundary(text, em2 + 1)
+    assert is_spaced_boundary(text, en1)
+    assert is_spaced_boundary(text, en1 + 1)
+    assert not is_spaced_boundary(text, hy)
+    assert not is_spaced_boundary(text, hy + 1)
+
+    prefix = _build_length_prefix("emotions\u2014like mid-training work\u2013review", "en")
+    assert prefix[len("emotions\u2014like")] == 2
+    assert prefix[len("emotions\u2014like mid-training")] == 3
+    assert prefix[-1] == 5
+
+    offsets = [
+        (0, 4),          # They
+        (5, 11),         # appear
+        (12, 14),        # to
+        (15, 22),        # express
+        (23, em1),       # emotions -> break before em dash
+        (em1, em1 + 1),  # —
+        (em1 + 1, em1 + 5),  # like
+        (em1 + 6, em1 + 17), # frustration
+        (em1 + 18, em1 + 22), # when
+        (em1 + 23, em1 + 33), # struggling
+        (em1 + 34, em1 + 38), # with
+        (em1 + 39, em1 + 40), # a
+        (em1 + 41, em2),      # task
+        (em2, em2 + 1),       # — -> break after em dash
+        (em2 + 1, em2 + 8),   # despite
+        (em2 + 9, em2 + 11),  # no
+        (em2 + 12, em2 + 20), # explicit
+        (em2 + 21, hy),       # mid -> ASCII hyphen split must be forbidden
+        (hy, hy + 1),         # -
+        (hy + 1, hy + 9),     # training
+        (hy + 10, en1),       # work
+        (en1, en1 + 1),       # – -> break after en dash
+        (en1 + 1, len(text) - 1), # review
+        (len(text) - 1, len(text)), # .
+    ]
+    labels = [0] * len(offsets)
+    labels[4] = 1   # emotions|—like
+    labels[13] = 2  # task—|despite
+    labels[17] = 1  # mid|-training (must drop)
+    labels[18] = 1  # mid-|training (must drop)
+    labels[21] = 1  # work–|review
+
+    breaks = decode_token_predictions_to_breaks(text, offsets, labels, "en")
+    assert breaks == [
+        {"char_idx": em1, "level": 1},
+        {"char_idx": em2 + 1, "level": 2},
+        {"char_idx": en1 + 1, "level": 1},
+    ]
+    val = validate_record(text, breaks, "en")
+    assert val.ok, f"unexpected validator failures: {val.failures}"
+
+    bad_hyphen = validate_record(text, [{"char_idx": hy, "level": 1}], "en")
+    assert not bad_hyphen.ok
+    assert any(f.startswith("MID_WORD_SPLIT:") for f in bad_hyphen.failures)
+    bad_midword = validate_record(text, [{"char_idx": 2, "level": 1}], "en")
+    assert not bad_midword.ok
+    assert any(f.startswith("MID_WORD_SPLIT:") for f in bad_midword.failures)
+
+    probs: list[tuple[float, float, float]] = [(0.92, 0.05, 0.03) for _ in offsets]
+    probs[4] = (0.10, 0.80, 0.10)
+    probs[13] = (0.05, 0.25, 0.70)
+    probs[17] = (0.01, 0.96, 0.03)
+    probs[18] = (0.01, 0.96, 0.03)
+    probs[21] = (0.10, 0.80, 0.10)
+
+    for gran in ("short", "standard", "long"):
+        dp_breaks = decode_probs_to_breaks_dp(text, offsets, probs, "en", gran)
+        assert all(b["char_idx"] not in (hy, hy + 1) for b in dp_breaks)
+        assert validate_record(text, dp_breaks, "en").ok
+
+    dp_short = decode_probs_to_breaks_dp(text, offsets, probs, "en", "short")
+    assert any(b["char_idx"] == em1 for b in dp_short)
+    assert any(b["char_idx"] == em2 + 1 for b in dp_short)
+
+    dp_long = decode_probs_to_breaks_dp(text, offsets, probs, "en", "long")
+    assert any(b["char_idx"] == em2 + 1 for b in dp_long)
+
+
+def test_inline_list_marker_anti_orphan_and_dp_lead_bonus() -> None:
+    text = (
+        "Concretely, this careful approach could involve "
+        "(1) generating fictional stories describing helpful assistants "
+        "and then (2) mixing them into the corpus."
+    )
+    offsets = _word_offsets(text)
+    idx_involve = next(i for i, (s, e) in enumerate(offsets) if text[s:e] == "involve")
+    idx_one = next(i for i, (s, e) in enumerate(offsets) if text[s:e] == "(1)")
+    idx_assistants = next(i for i, (s, e) in enumerate(offsets) if text[s:e] == "assistants")
+    idx_then = next(i for i, (s, e) in enumerate(offsets) if text[s:e] == "then")
+    idx_two = next(i for i, (s, e) in enumerate(offsets) if text[s:e] == "(2)")
+
+    # Argmax must never isolate "(1)" or leave "(1)" trailing at the end of a chunk.
+    labels_iso = [0] * len(offsets)
+    labels_iso[idx_involve] = 1
+    labels_iso[idx_one] = 1
+    labels_iso[idx_two] = 1
+    breaks_iso = decode_token_predictions_to_breaks(text, offsets, labels_iso, "en")
+    assert breaks_iso == [{"char_idx": offsets[idx_involve][1], "level": 1}]
+
+    labels_trailing = [0] * len(offsets)
+    labels_trailing[idx_one] = 1
+    assert decode_token_predictions_to_breaks(text, offsets, labels_trailing, "en") == []
+
+    # DP must forbid breaking right after (1) or (2), reward high-prob break before (1) in long mode,
+    # and NOT force a low-prob break right before (2).
+    probs: list[tuple[float, float, float]] = [(0.94, 0.04, 0.02) for _ in offsets]
+    probs[idx_involve] = (0.04, 0.90, 0.06)
+    probs[idx_one] = (0.01, 0.97, 0.02)      # adversarial break right after (1) -> must be blocked
+    probs[idx_assistants] = (0.12, 0.68, 0.20)
+    probs[idx_then] = (0.94, 0.04, 0.02)     # low prob before (2) -> must NOT get bonus
+    probs[idx_two] = (0.01, 0.97, 0.02)      # adversarial break right after (2) -> must be blocked
+
+    for gran in ("short", "standard", "long"):
+        dp_breaks = decode_probs_to_breaks_dp(text, offsets, probs, "en", gran)
+        break_positions = {b["char_idx"] for b in dp_breaks}
+        assert offsets[idx_one][1] not in break_positions
+        assert offsets[idx_two][1] not in break_positions
+        assert offsets[idx_then][1] not in break_positions
+        assert validate_record(text, dp_breaks, "en").ok
+
+    dp_long = decode_probs_to_breaks_dp(text, offsets, probs, "en", "long")
+    assert offsets[idx_involve][1] in {b["char_idx"] for b in dp_long}

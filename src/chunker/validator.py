@@ -15,6 +15,7 @@ UNAMBIGUOUS_OPENING_PUNCT: frozenset[str] = frozenset("([{«「『（《¡¿【�
 SENTENCE_END_PUNCT: frozenset[str] = frozenset(".!?。！？")
 TRAILING_CLOSERS: frozenset[str] = frozenset(")]}»」』）”’\"'")
 CLAUSE_END_PUNCT: frozenset[str] = frozenset(",.;:!?，。；：！？、")
+DASH_SEPARATORS: frozenset[str] = frozenset("\u2014\u2013")
 
 KNOWN_ABBREVS: frozenset[str] = frozenset(
     {
@@ -488,6 +489,16 @@ def parse_marked(original_text: str, marked_text: str) -> ParseResult:
     return ParseResult(ok=True, breaks=canonical)
 
 
+def is_spaced_boundary(text: str, idx: int) -> bool:
+    if idx <= 0 or idx >= len(text):
+        return False
+    if text[idx].isspace():
+        return True
+    prev_is_dash = text[idx - 1] in DASH_SEPARATORS
+    next_is_dash = text[idx] in DASH_SEPARATORS
+    return prev_is_dash != next_is_dash
+
+
 def _strip_edge_punct(token: str) -> str:
     start = 0
     end = len(token)
@@ -579,7 +590,7 @@ def validate_record(
             next_non_space_idx += 1
         if next_non_space_idx < text_len and text[next_non_space_idx] in CLOSING_PUNCT:
             failures.append(f"DETACHED_CLOSING_PUNCT:{idx}")
-        elif lang in SPACED_LANGS and not next_char.isspace():
+        elif lang in SPACED_LANGS and not is_spaced_boundary(text, idx):
             failures.append(f"MID_WORD_SPLIT:{idx}")
 
         if prev_char in UNAMBIGUOUS_OPENING_PUNCT or (

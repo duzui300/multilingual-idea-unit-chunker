@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import json
 import math
 from pathlib import Path
+import re
 from typing import Any, NamedTuple
 
 from .schema import (
@@ -18,6 +19,7 @@ from .schema import (
 from .validator import (
     CLAUSE_END_PUNCT,
     CLOSING_PUNCT,
+    DASH_SEPARATORS,
     JA_BOUND_PARTICLES,
     JA_CLAUSE_LEAD_BREAKS,
     KO_BOUND_PARTICLES,
@@ -28,10 +30,13 @@ from .validator import (
     _is_punct_only,
     _is_sentence_terminal,
     _strip_edge_punct,
+    is_spaced_boundary,
 )
 
 AMBIGUOUS_QUOTES: frozenset[str] = frozenset({"\"", "'"})
 GRANULARITIES: frozenset[str] = frozenset({"short", "standard", "long"})
+_INLINE_LIST_MARKER_RE = re.compile(r"^\(\d{1,2}\)$")
+_LEADING_LIST_MARKER_RE = re.compile(r"^\(\d{1,2}\)(?:\s|$)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +173,7 @@ class _DpCandidate:
     is_sentence_end: bool
     is_dangling_func: bool
     is_mid_katakana: bool = False
+    is_list_item_start: bool = False
 
 
 class WindowSpec(NamedTuple):
@@ -398,6 +404,7 @@ def _is_closing_quote_at(text: str, idx: int) -> bool:
         text[nxt].isspace()
         or text[nxt] in CLOSING_PUNCT
         or text[nxt] in AMBIGUOUS_QUOTES
+        or text[nxt] in DASH_SEPARATORS
     )
 
 
@@ -488,7 +495,7 @@ def decode_token_predictions_to_breaks(
         if idx <= 0 or idx >= text_len:
             continue
 
-        if is_spaced and not text[idx].isspace():
+        if is_spaced and not is_spaced_boundary(text, idx):
             continue
 
         if _is_stranded_opening_punct(text, idx):
@@ -540,6 +547,12 @@ def _apply_argmax_post_guards(
 
             if is_eu_spaced:
                 words = stripped.split()
+                if len(words) == 1 and _INLINE_LIST_MARKER_RE.match(words[0]):
+                    drop_idx = seg_i if not is_final else seg_i - 1
+                    break
+                if not is_final and _INLINE_LIST_MARKER_RE.match(words[-1]):
+                    drop_idx = seg_i
+                    break
                 if len(words) == 1 and _strip_edge_punct(words[0]).lower() in rule.orphan_stopwords:
                     if seg_i == 0:
                         drop_idx = 0
@@ -556,6 +569,12 @@ def _apply_argmax_post_guards(
                         break
             elif lang == "ko":
                 words = stripped.split()
+                if len(words) == 1 and _INLINE_LIST_MARKER_RE.match(words[0]):
+                    drop_idx = seg_i if not is_final else seg_i - 1
+                    break
+                if not is_final and _INLINE_LIST_MARKER_RE.match(words[-1]):
+                    drop_idx = seg_i
+                    break
                 if len(words) == 1 and _strip_edge_punct(words[0]) in KO_BOUND_PARTICLES:
                     drop_idx = seg_i - 1 if seg_i > 0 else 0
                     break
@@ -635,7 +654,7 @@ def _snap_token_end_to_candidate(
     if check_next < text_len and text[check_next] in CLOSING_PUNCT:
         return None
 
-    if is_spaced and not text[idx].isspace():
+    if is_spaced and not is_spaced_boundary(text, idx):
         return None
 
     if _is_stranded_opening_punct(text, idx):
@@ -646,10 +665,10 @@ def _snap_token_end_to_candidate(
 
 def _preceding_word(text: str, idx: int) -> str:
     end = idx
-    while end > 0 and text[end - 1].isspace():
+    while end > 0 and (text[end - 1].isspace() or text[end - 1] in DASH_SEPARATORS):
         end -= 1
     start = end
-    while start > 0 and not text[start - 1].isspace():
+    while start > 0 and not text[start - 1].isspace() and text[start - 1] not in DASH_SEPARATORS:
         start -= 1
     return text[start:end]
 
@@ -658,7 +677,7 @@ def _is_dp_sentence_end(text: str, idx: int, *, is_spaced: bool) -> bool:
     if not _is_sentence_terminal(text, idx):
         return False
     if is_spaced:
-        return idx < len(text) and text[idx].isspace()
+        return is_spaced_boundary(text, idx)
     if idx < len(text) and text[idx - 1] == "." and (
         text[idx].isdigit() or (text[idx].isascii() and text[idx].isalpha())
     ):
@@ -666,45 +685,50 @@ def _is_dp_sentence_end(text: str, idx: int, *, is_spaced: bool) -> bool:
     return True
 
 
-def _inspect_dp_candidate(text: str, idx: int, lang: str) -> tuple[bool, bool]:
-    """Returns (is_legal, is_dangling_function_word)."""
+def _inspect_dp_candidate(text: str, idx: int, lang: str) -> tuple[bool, bool, bool]:
+    """Returns (is_legal, is_dangling_function_word, is_list_item_start)."""
     text_len = len(text)
     if idx <= 0 or idx >= text_len:
-        return False, False
-
-    if lang in SPACED_LANGS and lang != "ko":
-        prev_char = text[idx - 1]
-        if prev_char not in CLAUSE_END_PUNCT:
-            rule = LANG_RULES[lang]
-            last_word = _strip_edge_punct(_preceding_word(text, idx)).lower()
-            if last_word in rule.dangling_articles:
-                return False, False
-            if last_word in rule.orphan_stopwords:
-                return True, True
-        return True, False
+        return False, False, False
 
     next_pos = idx
     while next_pos < text_len and text[next_pos].isspace():
         next_pos += 1
     if next_pos >= text_len:
-        return False, False
+        return False, False, False
+
+    if lang in SPACED_LANGS:
+        prev_word = _preceding_word(text, idx)
+        if _INLINE_LIST_MARKER_RE.match(prev_word):
+            return False, False, False
+        is_list_item_start = bool(_LEADING_LIST_MARKER_RE.match(text[next_pos:]))
+        if lang != "ko":
+            prev_char = text[idx - 1]
+            if prev_char not in CLAUSE_END_PUNCT:
+                rule = LANG_RULES[lang]
+                last_word = _strip_edge_punct(prev_word).lower()
+                if last_word in rule.dangling_articles:
+                    return False, False, False
+                if last_word in rule.orphan_stopwords:
+                    return True, True, is_list_item_start
+        return True, False, is_list_item_start
 
     if lang == "ja":
         first_ch = text[next_pos]
         if first_ch == "を":
-            return False, False
+            return False, False, False
         if first_ch in JA_BOUND_PARTICLES:
             prev_char = text[idx - 1]
             if prev_char not in JA_CLAUSE_LEAD_BREAKS and prev_char not in JA_BOUND_PARTICLES:
-                return False, False
+                return False, False, False
     elif lang == "zh":
         first_ch = text[next_pos]
         if first_ch in ZH_BOUND_PARTICLES:
             tail = text[next_pos : min(text_len, next_pos + 4)]
             if not tail.startswith(ZH_CONTENT_WORD_PREFIXES):
-                return False, False
+                return False, False, False
 
-    return True, False
+    return True, False, False
 
 
 def _is_legal_dp_chunk(
@@ -723,18 +747,20 @@ def _is_legal_dp_chunk(
     if _is_punct_only(stripped):
         return False
 
-    if lang in SPACED_LANGS and lang != "ko":
+    if lang in SPACED_LANGS:
         words = stripped.split()
-        if len(words) == 1:
-            clean_word = _strip_edge_punct(words[0]).lower()
-            if clean_word in LANG_RULES[lang].orphan_stopwords:
-                return False
-    elif lang == "ko":
-        words = stripped.split()
-        if len(words) == 1:
-            clean_word = _strip_edge_punct(words[0])
-            if clean_word in KO_BOUND_PARTICLES:
-                return False
+        if len(words) == 1 and _INLINE_LIST_MARKER_RE.match(words[0]):
+            return False
+        if lang != "ko":
+            if len(words) == 1:
+                clean_word = _strip_edge_punct(words[0]).lower()
+                if clean_word in LANG_RULES[lang].orphan_stopwords:
+                    return False
+        else:
+            if len(words) == 1:
+                clean_word = _strip_edge_punct(words[0])
+                if clean_word in KO_BOUND_PARTICLES:
+                    return False
     elif lang == "ja" and start > 0:
         if len(stripped) == 1 and stripped[0] in JA_BOUND_PARTICLES:
             return False
@@ -758,7 +784,7 @@ def _build_length_prefix(text: str, lang: str) -> list[int]:
         acc = 0
         in_word = False
         for i, ch in enumerate(text):
-            if ch.isspace():
+            if ch.isspace() or ch in DASH_SEPARATORS:
                 in_word = False
             elif not in_word:
                 in_word = True
@@ -823,6 +849,8 @@ def _solve_segment_dp(
             cost += profile.dangling_func_penalty
         if cand.is_mid_katakana and p_break < 0.35:
             cost += 1.5
+        if cand.is_list_item_start and p_break >= 0.25:
+            cost -= 0.65
         split_costs[idx_in_pos] = cost
 
     prune_len = profile.max_len * 2.5
@@ -921,7 +949,7 @@ def decode_probs_to_breaks_dp(
                 )
             )
             continue
-        is_legal, is_dangling_func = _inspect_dp_candidate(text, idx, lang)
+        is_legal, is_dangling_func, is_list_item_start = _inspect_dp_candidate(text, idx, lang)
         if not is_legal:
             continue
         is_mid_katakana = (
@@ -937,6 +965,7 @@ def decode_probs_to_breaks_dp(
                 is_sentence_end=False,
                 is_dangling_func=is_dangling_func,
                 is_mid_katakana=is_mid_katakana,
+                is_list_item_start=is_list_item_start,
             )
         )
 
