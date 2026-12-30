@@ -1,0 +1,31 @@
+{
+  "model_name": "jhu-clsp/mmBERT-small",
+  "max_length": 512,
+  "id2label": {
+    "0": "O",
+    "1": "B_L1",
+    "2": "B_L2"
+  },
+  "label2id": {
+    "O": 0,
+    "B_L1": 1,
+    "B_L2": 2
+  },
+  "label_biases": [
+    0.0,
+    -0.05,
+    -0.6
+  ],
+  "temperature": 1.0,
+  "cls_token_id": 2,
+  "sep_token_id": 1,
+  "pad_token_id": 0,
+  "window": 512,
+  "stride": 256,
+  "margin": 64,
+  "onnx_fp32": "model_fp32.onnx",
+  "onnx_fp16": "model_fp16.onnx",
+  "recommended_onnx": "model_fp16.onnx",
+  "onnx_int8": null,
+  "onnx_int8_note": "ModernBERT collapses under post-training INT8; use model_fp16.onnx for GPU/WebGPU or minilm_v3_pruned45k/model_int8.onnx for CPU."
+}

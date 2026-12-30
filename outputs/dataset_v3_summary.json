@@ -1,0 +1,290 @@
+{
+  "config": {
+    "val_per_lang": 50,
+    "test_per_lang": 50,
+    "max_pack_chars": 1250,
+    "min_pack_items": 1,
+    "max_pack_items": 4,
+    "single_item_prob": 0.4,
+    "comma_drop_rate": 0.15,
+    "zh_comma_drop_rate": 0.35,
+    "comma_drop_prob": 0.5,
+    "seed": 202603
+  },
+  "protected_holdout_counts": {
+    "data\\val.jsonl": 108,
+    "data\\test.jsonl": 113,
+    "data\\val_v2.jsonl": 454,
+    "data\\test_v2.jsonl": 395,
+    "phase1\\tier1_seed_golden.jsonl": 20
+  },
+  "protected_holdout_canon_docs": 333,
+  "input_filter_stats": {
+    "v1_train": {
+      "input": 1337,
+      "skipped_derived": 0,
+      "blocked_leak": 221,
+      "invalid": 0,
+      "kept": 1116
+    },
+    "v2_teacher_b": {
+      "input": 5354,
+      "skipped_derived": 0,
+      "blocked_leak": 849,
+      "invalid": 0,
+      "kept": 4505
+    },
+    "v3_teacher_b": {
+      "input": 6227,
+      "skipped_derived": 0,
+      "blocked_leak": 0,
+      "invalid": 0,
+      "kept": 6227
+    }
+  },
+  "v3_splits_raw": {
+    "train": 5272,
+    "val": 474,
+    "test": 481
+  },
+  "combined_train_raw_count": 10893,
+  "train_v3_count": 13266,
+  "val_v3_count": 474,
+  "test_v3_count": 481,
+  "distinct_canon_docs": {
+    "train_v3": 3165,
+    "val_v3": 160,
+    "test_v3": 139
+  },
+  "per_lang_counts": {
+    "train_v3": {
+      "de": 1370,
+      "en": 1473,
+      "es": 1501,
+      "fr": 1478,
+      "it": 1502,
+      "ja": 1514,
+      "ko": 1496,
+      "pt": 1485,
+      "zh": 1447
+    },
+    "val_v3": {
+      "de": 51,
+      "en": 50,
+      "es": 53,
+      "fr": 50,
+      "it": 60,
+      "ja": 51,
+      "ko": 50,
+      "pt": 51,
+      "zh": 58
+    },
+    "test_v3": {
+      "de": 56,
+      "en": 55,
+      "es": 55,
+      "fr": 54,
+      "it": 51,
+      "ja": 55,
+      "ko": 54,
+      "pt": 50,
+      "zh": 51
+    }
+  },
+  "domains": {
+    "train_v3_raw": {
+      "wikibooks": 2108,
+      "wikinews": 1888,
+      "wikipedia": 3068,
+      "wikisource": 1334,
+      "wikiversity": 791,
+      "wikivoyage": 1704
+    },
+    "train_v3_final": {
+      "wikibooks": 2574,
+      "wikinews": 2296,
+      "wikipedia": 3722,
+      "wikisource": 1630,
+      "wikiversity": 955,
+      "wikivoyage": 2089
+    },
+    "val_v3": {
+      "wikibooks": 115,
+      "wikinews": 94,
+      "wikisource": 120,
+      "wikiversity": 68,
+      "wikivoyage": 77
+    },
+    "test_v3": {
+      "wikibooks": 115,
+      "wikinews": 88,
+      "wikisource": 117,
+      "wikiversity": 80,
+      "wikivoyage": 81
+    }
+  },
+  "comma_drop_augmentation_by_lang": {
+    "de": {
+      "total": 1370,
+      "eligible": 1209,
+      "attempted": 190,
+      "accepted": 188,
+      "fallback": 2
+    },
+    "en": {
+      "total": 1473,
+      "eligible": 1346,
+      "attempted": 223,
+      "accepted": 223,
+      "fallback": 0
+    },
+    "es": {
+      "total": 1502,
+      "eligible": 1415,
+      "attempted": 199,
+      "accepted": 198,
+      "fallback": 1
+    },
+    "fr": {
+      "total": 1479,
+      "eligible": 1369,
+      "attempted": 203,
+      "accepted": 201,
+      "fallback": 2
+    },
+    "it": {
+      "total": 1502,
+      "eligible": 1403,
+      "attempted": 176,
+      "accepted": 176,
+      "fallback": 0
+    },
+    "ja": {
+      "total": 1514,
+      "eligible": 1486,
+      "attempted": 250,
+      "accepted": 243,
+      "fallback": 7
+    },
+    "ko": {
+      "total": 1496,
+      "eligible": 1178,
+      "attempted": 184,
+      "accepted": 183,
+      "fallback": 1
+    },
+    "pt": {
+      "total": 1485,
+      "eligible": 1431,
+      "attempted": 211,
+      "accepted": 211,
+      "fallback": 0
+    },
+    "zh": {
+      "total": 1449,
+      "eligible": 1432,
+      "attempted": 501,
+      "accepted": 500,
+      "fallback": 1
+    }
+  },
+  "zero_leakage_checks": {
+    "train_vs_all_holdouts_doc_overlap": 0,
+    "train_vs_all_holdouts_text_overlap": 0,
+    "val_vs_test_v3_doc_overlap": 0,
+    "val_v3_vs_prior_holdouts_doc_overlap": 0,
+    "test_v3_vs_prior_holdouts_doc_overlap": 0
+  },
+  "bad_counts": {
+    "train_v3": 0,
+    "val_v3": 0,
+    "test_v3": 0
+  },
+  "dual_teacher_audit_v3": {
+    "matched_count": 90,
+    "overall": {
+      "unlabeled": {
+        "precision": 0.789167,
+        "recall": 0.895085,
+        "f1": 0.838795,
+        "tp": 947,
+        "fp": 253,
+        "fn": 111
+      },
+      "exact": {
+        "precision": 0.709167,
+        "recall": 0.804348,
+        "f1": 0.753764,
+        "tp": 851,
+        "fp": 349,
+        "fn": 207
+      }
+    }
+  },
+  "train_v3_summary": {
+    "count": 13266,
+    "total_chunks": 232516,
+    "total_breaks": 219250,
+    "chunk_len_chars": {
+      "mean": 19.684,
+      "median": 18.0,
+      "p95": 40.0
+    },
+    "chunk_len_words": {
+      "mean": 3.234,
+      "median": 3.0,
+      "p95": 6.0
+    },
+    "level_counts": {
+      "level_1": 146540,
+      "level_2": 72710
+    },
+    "level_1_ratio": 0.6684,
+    "level_2_ratio": 0.3316,
+    "non_sentence_punct_level_2_share": 0.5606
+  },
+  "val_v3_summary": {
+    "count": 474,
+    "total_chunks": 6845,
+    "total_breaks": 6371,
+    "chunk_len_chars": {
+      "mean": 19.033,
+      "median": 17.0,
+      "p95": 39.0
+    },
+    "chunk_len_words": {
+      "mean": 3.122,
+      "median": 3.0,
+      "p95": 6.0
+    },
+    "level_counts": {
+      "level_1": 4216,
+      "level_2": 2155
+    },
+    "level_1_ratio": 0.6617,
+    "level_2_ratio": 0.3383,
+    "non_sentence_punct_level_2_share": 0.5903
+  },
+  "test_v3_summary": {
+    "count": 481,
+    "total_chunks": 7021,
+    "total_breaks": 6540,
+    "chunk_len_chars": {
+      "mean": 19.529,
+      "median": 18.0,
+      "p95": 40.0
+    },
+    "chunk_len_words": {
+      "mean": 3.232,
+      "median": 3.0,
+      "p95": 7.0
+    },
+    "level_counts": {
+      "level_1": 4386,
+      "level_2": 2154
+    },
+    "level_1_ratio": 0.6706,
+    "level_2_ratio": 0.3294,
+    "non_sentence_punct_level_2_share": 0.5692
+  }
+}

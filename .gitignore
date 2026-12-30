@@ -15,17 +15,22 @@ outputs/**/tokenizer.json
 outputs/minilm_v1_pruned45k/
 outputs/_hf_dl/
 
-# Intermediate raw corpora, raw LLM API trace logs, large train split (>5 MB), and personal review glosses
+# Intermediate raw corpora, raw LLM API trace logs, large train splits (>5 MB), and personal review glosses
 data/raw_corpus.jsonl
 data/raw_corpus_v2.jsonl
+data/raw_corpus_v3.jsonl
 data/selected_1350.jsonl
 data/audit_90.jsonl
 data/audit_v2_90.jsonl
+data/audit_v3_90.jsonl
 data/teacher_b_1350.jsonl
 data/teacher_b_1350_raw.jsonl
 data/teacher_b_v2_5400.jsonl
 data/teacher_b_v2_5400_raw.jsonl
+data/teacher_b_v3_6300.jsonl
+data/teacher_b_v3_6300_raw.jsonl
 data/train_v2.jsonl
+data/train_v3.jsonl
 phase1/tier1_seed_helium.jsonl
 phase1/tier1_seed_teacher_b.jsonl
 phase1/tier1_seed_teacher_b_raw.jsonl

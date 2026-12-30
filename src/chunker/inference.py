@@ -498,7 +498,97 @@ def decode_token_predictions_to_breaks(
         if label > prev_level:
             by_char_idx[idx] = int(label)
 
-    return [{"char_idx": idx, "level": by_char_idx[idx]} for idx in sorted(by_char_idx)]
+    items = [
+        [idx, 2 if (by_char_idx[idx] == 1 and _is_sentence_terminal(text, idx)) else by_char_idx[idx]]
+        for idx in sorted(by_char_idx)
+    ]
+    return _apply_argmax_post_guards(text, items, lang)
+
+
+def _apply_argmax_post_guards(
+    text: str,
+    items: list[list[int]],
+    lang: str,
+) -> list[dict[str, int]]:
+    text_len = len(text)
+    if not items or text_len == 0:
+        return []
+
+    rule = LANG_RULES[lang]
+    is_eu_spaced = lang in SPACED_LANGS and lang != "ko"
+
+    while items:
+        boundaries = [0, *(x[0] for x in items), text_len]
+        num_chunks = len(boundaries) - 1
+        drop_idx: int | None = None
+        prev_stripped = ""
+
+        for seg_i in range(num_chunks):
+            stripped = text[boundaries[seg_i] : boundaries[seg_i + 1]].strip()
+            is_final = seg_i == num_chunks - 1
+
+            if not stripped or _is_punct_only(stripped):
+                if seg_i == 0:
+                    drop_idx = 0
+                elif is_final:
+                    drop_idx = seg_i - 1
+                elif items[seg_i - 1][1] > items[seg_i][1]:
+                    drop_idx = seg_i
+                else:
+                    drop_idx = seg_i - 1
+                break
+
+            if is_eu_spaced:
+                words = stripped.split()
+                if len(words) == 1 and _strip_edge_punct(words[0]).lower() in rule.orphan_stopwords:
+                    if seg_i == 0:
+                        drop_idx = 0
+                    elif is_final:
+                        drop_idx = seg_i - 1
+                    elif items[seg_i][1] > items[seg_i - 1][1]:
+                        drop_idx = seg_i - 1
+                    else:
+                        drop_idx = seg_i
+                    break
+                if not is_final and stripped[-1] not in CLAUSE_END_PUNCT:
+                    if _strip_edge_punct(words[-1]).lower() in rule.dangling_articles:
+                        drop_idx = seg_i
+                        break
+            elif lang == "ko":
+                words = stripped.split()
+                if len(words) == 1 and _strip_edge_punct(words[0]) in KO_BOUND_PARTICLES:
+                    drop_idx = seg_i - 1 if seg_i > 0 else 0
+                    break
+            elif lang == "ja" and seg_i > 0:
+                first_ch = stripped[0]
+                prev_last = prev_stripped[-1] if prev_stripped else ""
+                if (
+                    (len(stripped) == 1 and first_ch in JA_BOUND_PARTICLES)
+                    or first_ch == "を"
+                    or (
+                        first_ch in JA_BOUND_PARTICLES
+                        and prev_last not in JA_CLAUSE_LEAD_BREAKS
+                        and prev_last not in JA_BOUND_PARTICLES
+                    )
+                ):
+                    drop_idx = seg_i - 1
+                    break
+            elif lang == "zh" and seg_i > 0:
+                first_ch = stripped[0]
+                if (len(stripped) == 1 and first_ch in ZH_BOUND_PARTICLES) or (
+                    first_ch in ZH_BOUND_PARTICLES
+                    and not stripped.startswith(ZH_CONTENT_WORD_PREFIXES)
+                ):
+                    drop_idx = seg_i - 1
+                    break
+
+            prev_stripped = stripped
+
+        if drop_idx is None:
+            break
+        items.pop(drop_idx)
+
+    return [{"char_idx": idx, "level": lvl} for idx, lvl in items]
 
 
 def _dp_profile_for(lang: str, granularity: str) -> GranularityProfile:

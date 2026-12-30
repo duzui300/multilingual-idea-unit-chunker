@@ -261,11 +261,12 @@ def test_decode_word_end_and_punctuation_protection_and_utf16_emoji() -> None:
     assert validate_record(text_ko, breaks_ko, "ko").ok
 
     # Japanese: attach closing punctuation (、 and 」) and drop stranded opening 「.
-    text_ja = "彼は「本」を読み、外へ出た。"
-    offsets_ja = [(0, 2), (2, 3), (3, 4), (4, 5), (5, 8), (8, 9), (9, 13), (13, 14)]
+    text_ja = "彼は「本」すぐ読み、外へ出た。"
+    offsets_ja = [(0, 2), (2, 3), (3, 4), (4, 5), (5, 9), (9, 10), (10, 14), (14, 15)]
     labels_ja = [0, 1, 1, 0, 2, 0, 2, 0]
     breaks_ja = decode_token_predictions_to_breaks(text_ja, offsets_ja, labels_ja, "ja")
-    assert breaks_ja == [{"char_idx": 5, "level": 1}, {"char_idx": 9, "level": 2}]
+    assert breaks_ja == [{"char_idx": 5, "level": 1}, {"char_idx": 10, "level": 2}]
+    assert validate_record(text_ja, breaks_ja, "ja").ok
 
     # UTF-16 spans with emoji 😀 (+1 code unit) and astral CJK 𠀀 (+1 code unit).
     text_u16 = "Read 😀 fast. 𠀀漢字を学ぶ。"

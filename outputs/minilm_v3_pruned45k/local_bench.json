@@ -1,0 +1,213 @@
+{
+  "load_ms": 348.66,
+  "peak_rss_mb": 228.05,
+  "latencies": {
+    "len_256": {
+      "p50_ms": 35.23,
+      "p95_ms": 52.02
+    },
+    "len_512": {
+      "p50_ms": 120.94,
+      "p95_ms": 133.86
+    }
+  },
+  "live_bs1_eval": {
+    "test_v3": {
+      "count": 481,
+      "macro_f1": 0.829534,
+      "unlabeled_f1": 0.875412,
+      "exact_f1": 0.808746,
+      "level_1_f1": 0.777036,
+      "level_2_f1": 0.882032,
+      "hard_violation_rate": 0.0
+    },
+    "test_v2": {
+      "count": 395,
+      "macro_f1": 0.83742,
+      "unlabeled_f1": 0.880169,
+      "exact_f1": 0.817657,
+      "level_1_f1": 0.789136,
+      "level_2_f1": 0.885705,
+      "hard_violation_rate": 0.0
+    },
+    "test_v1": {
+      "count": 113,
+      "macro_f1": 0.857781,
+      "unlabeled_f1": 0.884856,
+      "exact_f1": 0.835466,
+      "level_1_f1": 0.803707,
+      "level_2_f1": 0.911854,
+      "hard_violation_rate": 0.0
+    },
+    "golden": {
+      "count": 20,
+      "macro_f1": 0.803114,
+      "unlabeled_f1": 0.822785,
+      "exact_f1": 0.763713,
+      "level_1_f1": 0.704819,
+      "level_2_f1": 0.901408,
+      "hard_violation_rate": 0.0
+    }
+  },
+  "dp_results": {
+    "en": {
+      "short": {
+        "chunks": 9,
+        "ok": true,
+        "sample": [
+          "Although the initial prototype",
+          "was noticeably slow",
+          "on older laptops,",
+          "the engineering team redesigned",
+          "the entire streaming pipeline",
+          "from first principles",
+          "and cut end-to-end latency",
+          "by sixty percent",
+          "while preserving full multilingual accuracy."
+        ]
+      },
+      "standard": {
+        "chunks": 6,
+        "ok": true,
+        "sample": [
+          "Although the initial prototype",
+          "was noticeably slow on older laptops,",
+          "the engineering team redesigned",
+          "the entire streaming pipeline from first principles",
+          "and cut end-to-end latency by sixty percent",
+          "while preserving full multilingual accuracy."
+        ]
+      },
+      "long": {
+        "chunks": 3,
+        "ok": true,
+        "sample": [
+          "Although the initial prototype was noticeably slow on older laptops,",
+          "the engineering team redesigned the entire streaming pipeline from first principles",
+          "and cut end-to-end latency by sixty percent while preserving full multilingual accuracy."
+        ]
+      }
+    },
+    "zh": {
+      "short": {
+        "chunks": 9,
+        "ok": true,
+        "sample": [
+          "尽管最初的原型",
+          "在老旧笔记本电脑上",
+          "运行速度明显偏慢，",
+          "工程团队还是",
+          "从第一性原理出发",
+          "重新设计了整个流式处理管线，",
+          "在保持多语言准确率的同时",
+          "将端到端延迟",
+          "降低了百分之六十。"
+        ]
+      },
+      "standard": {
+        "chunks": 7,
+        "ok": true,
+        "sample": [
+          "尽管最初的原型",
+          "在老旧笔记本电脑上",
+          "运行速度明显偏慢，",
+          "工程团队还是从第一性原理出发",
+          "重新设计了整个流式处理管线，",
+          "在保持多语言准确率的同时",
+          "将端到端延迟降低了百分之六十。"
+        ]
+      },
+      "long": {
+        "chunks": 3,
+        "ok": true,
+        "sample": [
+          "尽管最初的原型在老旧笔记本电脑上运行速度明显偏慢，",
+          "工程团队还是从第一性原理出发重新设计了整个流式处理管线，",
+          "在保持多语言准确率的同时将端到端延迟降低了百分之六十。"
+        ]
+      }
+    },
+    "ja": {
+      "short": {
+        "chunks": 13,
+        "ok": true,
+        "sample": [
+          "最初のプロトタイプは",
+          "古いノートパソコンでは",
+          "明らかに",
+          "動作が遅かったものの、",
+          "開発チームは",
+          "第一原理から",
+          "ストリーミング処理の",
+          "パイプライン全体を",
+          "再設計し、",
+          "多言語精度を",
+          "保ったまま",
+          "エンドツーエンドの遅延を",
+          "大幅に削減しました。"
+        ]
+      },
+      "standard": {
+        "chunks": 9,
+        "ok": true,
+        "sample": [
+          "最初のプロトタイプは",
+          "古いノートパソコンでは",
+          "明らかに動作が遅かったものの、",
+          "開発チームは第一原理から",
+          "ストリーミング処理の",
+          "パイプライン全体を再設計し、",
+          "多言語精度を保ったまま",
+          "エンドツーエンドの遅延を",
+          "大幅に削減しました。"
+        ]
+      },
+      "long": {
+        "chunks": 3,
+        "ok": true,
+        "sample": [
+          "最初のプロトタイプは古いノートパソコンでは明らかに動作が遅かったものの、",
+          "開発チームは第一原理からストリーミング処理のパイプライン全体を再設計し、",
+          "多言語精度を保ったままエンドツーエンドの遅延を大幅に削減しました。"
+        ]
+      }
+    },
+    "ko": {
+      "short": {
+        "chunks": 9,
+        "ok": true,
+        "sample": [
+          "초기 프로토타입은",
+          "오래된 노트북에서",
+          "눈에 띄게 느렸지만,",
+          "개발팀은 제1원리부터",
+          "전체 스트리밍 파이프라인을",
+          "다시 설계하여",
+          "다국어 정확도를 유지하면서도",
+          "종단 간 지연 시간을",
+          "크게 줄였습니다."
+        ]
+      },
+      "standard": {
+        "chunks": 5,
+        "ok": true,
+        "sample": [
+          "초기 프로토타입은 오래된 노트북에서",
+          "눈에 띄게 느렸지만,",
+          "개발팀은 제1원리부터 전체 스트리밍 파이프라인을",
+          "다시 설계하여 다국어 정확도를 유지하면서도",
+          "종단 간 지연 시간을 크게 줄였습니다."
+        ]
+      },
+      "long": {
+        "chunks": 3,
+        "ok": true,
+        "sample": [
+          "초기 프로토타입은 오래된 노트북에서 눈에 띄게 느렸지만,",
+          "개발팀은 제1원리부터 전체 스트리밍 파이프라인을 다시 설계하여 다국어 정확도를 유지하면서도",
+          "종단 간 지연 시간을 크게 줄였습니다."
+        ]
+      }
+    }
+  }
+}

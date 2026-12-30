@@ -303,7 +303,98 @@ def decode_token_predictions_to_breaks(
         if label > by_char_idx.get(idx, 0):
             by_char_idx[idx] = int(label)
 
-    return [{"char_idx": idx, "level": by_char_idx[idx]} for idx in sorted(by_char_idx)]
+    items = [
+        [idx, 2 if (by_char_idx[idx] == 1 and _is_sentence_terminal(text, idx)) else by_char_idx[idx]]
+        for idx in sorted(by_char_idx)
+    ]
+    return _apply_argmax_post_guards(text, items, lang)
+
+
+def _apply_argmax_post_guards(
+    text: str,
+    items: list[list[int]],
+    lang: str,
+) -> list[dict[str, int]]:
+    text_len = len(text)
+    if not items or text_len == 0:
+        return []
+
+    orphans = LANG_ORPHAN_STOPWORDS.get(lang, frozenset())
+    articles = LANG_DANGLING_ARTICLES.get(lang, frozenset())
+    is_eu_spaced = lang in SPACED_LANGS and lang != "ko"
+
+    while items:
+        boundaries = [0, *(x[0] for x in items), text_len]
+        num_chunks = len(boundaries) - 1
+        drop_idx: int | None = None
+        prev_stripped = ""
+
+        for seg_i in range(num_chunks):
+            stripped = text[boundaries[seg_i] : boundaries[seg_i + 1]].strip()
+            is_final = seg_i == num_chunks - 1
+
+            if not stripped or _is_punct_only(stripped):
+                if seg_i == 0:
+                    drop_idx = 0
+                elif is_final:
+                    drop_idx = seg_i - 1
+                elif items[seg_i - 1][1] > items[seg_i][1]:
+                    drop_idx = seg_i
+                else:
+                    drop_idx = seg_i - 1
+                break
+
+            if is_eu_spaced:
+                words = stripped.split()
+                if len(words) == 1 and _strip_edge_punct(words[0]).lower() in orphans:
+                    if seg_i == 0:
+                        drop_idx = 0
+                    elif is_final:
+                        drop_idx = seg_i - 1
+                    elif items[seg_i][1] > items[seg_i - 1][1]:
+                        drop_idx = seg_i - 1
+                    else:
+                        drop_idx = seg_i
+                    break
+                if not is_final and stripped[-1] not in CLAUSE_END_PUNCT:
+                    if _strip_edge_punct(words[-1]).lower() in articles:
+                        drop_idx = seg_i
+                        break
+            elif lang == "ko":
+                words = stripped.split()
+                if len(words) == 1 and _strip_edge_punct(words[0]) in KO_BOUND_PARTICLES:
+                    drop_idx = seg_i - 1 if seg_i > 0 else 0
+                    break
+            elif lang == "ja" and seg_i > 0:
+                first_ch = stripped[0]
+                prev_last = prev_stripped[-1] if prev_stripped else ""
+                if (
+                    (len(stripped) == 1 and first_ch in JA_BOUND_PARTICLES)
+                    or first_ch == "を"
+                    or (
+                        first_ch in JA_BOUND_PARTICLES
+                        and prev_last not in JA_CLAUSE_LEAD_BREAKS
+                        and prev_last not in JA_BOUND_PARTICLES
+                    )
+                ):
+                    drop_idx = seg_i - 1
+                    break
+            elif lang == "zh" and seg_i > 0:
+                first_ch = stripped[0]
+                if (len(stripped) == 1 and first_ch in ZH_BOUND_PARTICLES) or (
+                    first_ch in ZH_BOUND_PARTICLES
+                    and not stripped.startswith(ZH_CONTENT_WORD_PREFIXES)
+                ):
+                    drop_idx = seg_i - 1
+                    break
+
+            prev_stripped = stripped
+
+        if drop_idx is None:
+            break
+        items.pop(drop_idx)
+
+    return [{"char_idx": idx, "level": lvl} for idx, lvl in items]
 
 
 def iter_chunks(text: str, breaks: Sequence[dict[str, int]]) -> list[tuple[int, int, str, int]]:
@@ -897,6 +988,95 @@ def compute_group_weight_mass(
     return total
 
 
+def _validate_kd_args(kd_alpha: float, kd_temp: float) -> None:
+    if not math.isfinite(kd_alpha) or not (0.0 < kd_alpha <= 1.0):
+        raise ValueError(f"--kd-alpha must be in (0.0, 1.0], got {kd_alpha!r}")
+    if not math.isfinite(kd_temp) or kd_temp <= 0.0:
+        raise ValueError(f"--kd-temp must be > 0.0, got {kd_temp!r}")
+
+
+def validate_kd_teacher_compatibility(
+    student_model: Any,
+    teacher_model: Any,
+    *,
+    student_tokenizer: Any | None = None,
+    teacher_tokenizer: Any | None = None,
+) -> None:
+    student_cfg = getattr(student_model, "config", None)
+    teacher_cfg = getattr(teacher_model, "config", None)
+    student_vocab = getattr(student_cfg, "vocab_size", None)
+    teacher_vocab = getattr(teacher_cfg, "vocab_size", None)
+    if student_vocab is None or teacher_vocab is None:
+        raise ValueError(
+            f"KD teacher vocab_size ({teacher_vocab}) or student vocab_size ({student_vocab}) is missing."
+        )
+    if student_tokenizer is not None and teacher_tokenizer is not None:
+        if teacher_tokenizer.get_vocab() != student_tokenizer.get_vocab():
+            raise ValueError(
+                "KD teacher tokenizer vocabulary does not match student tokenizer; same tokenizer is required."
+            )
+        tok_len = len(student_tokenizer)
+        if int(teacher_vocab) < tok_len or int(student_vocab) < tok_len:
+            raise ValueError(
+                f"KD embedding table smaller than tokenizer size ({tok_len}): "
+                f"teacher={teacher_vocab}, student={student_vocab}"
+            )
+    elif int(teacher_vocab) != int(student_vocab):
+        raise ValueError(
+            f"KD teacher vocab_size ({teacher_vocab}) != student vocab_size ({student_vocab}); "
+            "same tokenizer is required."
+        )
+    teacher_num_labels = getattr(teacher_cfg, "num_labels", None)
+    if teacher_num_labels is None or int(teacher_num_labels) != 3:
+        raise ValueError(f"KD teacher num_labels must be 3, got {teacher_num_labels!r}")
+
+
+def _load_kd_teacher(
+    teacher_dir: str,
+    student_model: Any,
+    *,
+    force_eager: bool,
+    device: Any,
+    student_tokenizer: Any | None = None,
+) -> Any:
+    from transformers import AutoConfig, AutoModelForTokenClassification, AutoTokenizer
+
+    config = AutoConfig.from_pretrained(teacher_dir)
+    if hasattr(config, "reference_compile") and (force_eager or sys.platform == "win32"):
+        config.reference_compile = False
+
+    load_kwargs: dict[str, Any] = {"config": config, "use_kernels": False}
+    if force_eager:
+        load_kwargs["attn_implementation"] = "eager"
+    try:
+        teacher = AutoModelForTokenClassification.from_pretrained(teacher_dir, **load_kwargs)
+    except TypeError:
+        load_kwargs.pop("use_kernels", None)
+        try:
+            teacher = AutoModelForTokenClassification.from_pretrained(teacher_dir, **load_kwargs)
+        except TypeError:
+            load_kwargs.pop("attn_implementation", None)
+            teacher = AutoModelForTokenClassification.from_pretrained(teacher_dir, **load_kwargs)
+
+    teacher_tokenizer = None
+    if student_tokenizer is not None:
+        try:
+            teacher_tokenizer = AutoTokenizer.from_pretrained(teacher_dir, use_fast=True)
+        except Exception:
+            teacher_tokenizer = None
+
+    validate_kd_teacher_compatibility(
+        student_model,
+        teacher,
+        student_tokenizer=student_tokenizer,
+        teacher_tokenizer=teacher_tokenizer,
+    )
+    teacher._kd_compat_verified = True
+    teacher.eval()
+    teacher.requires_grad_(False)
+    return teacher.to(device)
+
+
 def run_accumulation_group(
     model: Any,
     group: Sequence[dict[str, Any]],
@@ -910,9 +1090,22 @@ def run_accumulation_group(
     use_scaler: bool,
     scaler: Any | None,
     grad_clip: float,
+    kd_teacher: Any | None = None,
+    kd_alpha: float = 0.5,
+    kd_temp: float = 2.0,
 ) -> tuple[float, float, bool]:
-    """Run one gradient accumulation group with exact weighted CrossEntropyLoss normalization."""
+    """Run one gradient accumulation group with exact weighted CE (and optional soft-logit KD) normalization."""
     import torch
+    import torch.nn.functional as F
+
+    if kd_teacher is not None:
+        _validate_kd_args(kd_alpha, kd_temp)
+        if (
+            not getattr(kd_teacher, "_kd_compat_verified", False)
+            and hasattr(model, "config")
+            and hasattr(kd_teacher, "config")
+        ):
+            validate_kd_teacher_compatibility(model, kd_teacher)
 
     w_group = compute_group_weight_mass([b["labels"] for b in group], weights_tensor)
     w_val = float(w_group.item())
@@ -929,10 +1122,39 @@ def run_accumulation_group(
         if amp_dtype is not None and device.type == "cuda":
             with torch.amp.autocast(device_type="cuda", dtype=amp_dtype):
                 logits = model(input_ids=ids, attention_mask=mask).logits
-                raw_sum = loss_fn_sum(logits.float().view(-1, 3), lbls.view(-1))
         else:
             logits = model(input_ids=ids, attention_mask=mask).logits
-            raw_sum = loss_fn_sum(logits.float().view(-1, 3), lbls.view(-1))
+
+        student_logits_f = logits.float().view(-1, 3)
+        flat_lbls = lbls.view(-1)
+
+        if kd_teacher is None:
+            raw_sum = loss_fn_sum(student_logits_f, flat_lbls)
+        else:
+            with torch.no_grad():
+                if amp_dtype is not None and device.type == "cuda":
+                    with torch.amp.autocast(device_type="cuda", dtype=amp_dtype):
+                        teacher_logits = kd_teacher(input_ids=ids, attention_mask=mask).logits
+                else:
+                    teacher_logits = kd_teacher(input_ids=ids, attention_mask=mask).logits
+                teacher_logits_f = teacher_logits.float().view(-1, 3)
+
+            valid_mask = flat_lbls != -100
+            if valid_mask.any():
+                valid_lbls = flat_lbls[valid_mask]
+                log_p_s = F.log_softmax(student_logits_f[valid_mask] / kd_temp, dim=-1)
+                p_t = F.softmax(teacher_logits_f[valid_mask] / kd_temp, dim=-1)
+                kl_per_tok = F.kl_div(log_p_s, p_t, reduction="none").sum(dim=-1)
+                tok_w = weights_tensor[valid_lbls]
+                kd_sum = (kl_per_tok * tok_w).sum() * (kd_temp * kd_temp)
+            else:
+                kd_sum = student_logits_f.sum() * 0.0
+
+            if kd_alpha >= 1.0:
+                raw_sum = kd_sum
+            else:
+                raw_ce_sum = loss_fn_sum(student_logits_f, flat_lbls)
+                raw_sum = (1.0 - kd_alpha) * raw_ce_sum + kd_alpha * kd_sum
 
         loss = raw_sum / w_group
         if use_scaler and scaler is not None:
@@ -1532,6 +1754,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--export-onnx", action="store_true")
     parser.add_argument("--opset", type=int, default=17)
+    parser.add_argument(
+        "--kd-teacher-dir",
+        default=None,
+        help="Optional local path to a fine-tuned same-tokenizer HF AutoModelForTokenClassification checkpoint for soft-logit KD.",
+    )
+    parser.add_argument(
+        "--kd-alpha",
+        type=float,
+        default=0.5,
+        help="KD loss blend weight in (0.0, 1.0]; CE receives (1 - kd_alpha).",
+    )
+    parser.add_argument(
+        "--kd-temp",
+        type=float,
+        default=2.0,
+        help="KD softmax temperature (> 0.0).",
+    )
+    parser.add_argument(
+        "--grad-checkpointing",
+        action="store_true",
+        help="Enable model.gradient_checkpointing_enable() when supported to reduce training VRAM.",
+    )
     parser.add_argument("--hf-repo", default=None, help="Optional Hugging Face model repo ID for direct upload when HF_TOKEN is set.")
     parser.add_argument("--hf-subdir", default=None, help="Optional path_in_repo subdir when uploading with --hf-repo.")
     return parser.parse_args(argv)
@@ -1540,6 +1784,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     class_weights = _parse_class_weights(args.class_weights)
+    _validate_kd_args(args.kd_alpha, args.kd_temp)
 
     import torch
     from torch.utils.data import DataLoader
@@ -1584,6 +1829,30 @@ def main(argv: list[str] | None = None) -> int:
     # Disable torch.compile / FlashAttn on pre-Ampere GPUs (e.g. Colab T4 sm_75) to avoid ModernBERT kernel crashes.
     force_eager_train = device.type != "cuda" or precision["sm_major"] < 8
     model = _load_model(init_source, force_eager=force_eager_train).to(device)
+    if args.grad_checkpointing:
+        if hasattr(model, "gradient_checkpointing_enable"):
+            model.gradient_checkpointing_enable()
+            print("Enabled gradient checkpointing on student model.", flush=True)
+        else:
+            print(
+                "[WARN] --grad-checkpointing requested but model does not support gradient_checkpointing_enable().",
+                flush=True,
+            )
+
+    kd_teacher = None
+    if args.kd_teacher_dir:
+        kd_teacher = _load_kd_teacher(
+            args.kd_teacher_dir,
+            model,
+            force_eager=force_eager_train,
+            device=device,
+            student_tokenizer=tokenizer,
+        )
+        print(
+            f"Loaded frozen KD teacher from {args.kd_teacher_dir} "
+            f"(vocab={kd_teacher.config.vocab_size}, alpha={args.kd_alpha}, temp={args.kd_temp})",
+            flush=True,
+        )
 
     train_items = _build_train_dataset(
         train_records,
@@ -1691,6 +1960,9 @@ def main(argv: list[str] | None = None) -> int:
                 use_scaler=precision["use_scaler"],
                 scaler=scaler,
                 grad_clip=args.grad_clip,
+                kd_teacher=kd_teacher,
+                kd_alpha=args.kd_alpha,
+                kd_temp=args.kd_temp,
             )
             epoch_loss_sum += g_loss_sum
             epoch_weight_sum += g_weight
@@ -1740,6 +2012,11 @@ def main(argv: list[str] | None = None) -> int:
             best_model_dir.mkdir(parents=True, exist_ok=True)
             model.save_pretrained(str(best_model_dir))
             tokenizer.save_pretrained(str(best_model_dir))
+
+    if kd_teacher is not None:
+        del kd_teacher
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
 
     # Reload best checkpoint for calibration and final evaluations.
     best_model = _load_model(str(best_model_dir), force_eager=force_eager_train).to(device)
@@ -2009,6 +2286,10 @@ def main(argv: list[str] | None = None) -> int:
             "class_weights": class_weights,
             "min_b2_guard": args.min_b2,
             "dp_eval": args.dp_eval,
+            "kd_teacher_dir": args.kd_teacher_dir,
+            "kd_alpha": args.kd_alpha,
+            "kd_temp": args.kd_temp,
+            "grad_checkpointing": args.grad_checkpointing,
             "seed": args.seed,
             "device": gpu_name,
             "precision": precision["mode"],
