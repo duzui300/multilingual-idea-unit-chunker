@@ -2,14 +2,14 @@
 
 ## Executive abstract
 
-Foreign-language reading tools such as [Chunk Reader](https://github.com/duzui300/chunk-reader) highlight prose one natural idea unit at a time using the browser CSS Custom Highlight API. This report documents how we built, scaled, debugged, distilled, and compressed a 9-language (`en`, `es`, `fr`, `ja`, `ko`, `de`, `zh`, `it`, `pt`) token-classification chunker in [`multilingual-idea-unit-chunker`](https://github.com/duzui300/multilingual-idea-unit-chunker) (with pretrained ONNX and PyTorch weights published on [Hugging Face](https://huggingface.co/duzui9039/multilingual-idea-unit-chunker)) across three iterative phases.
+Foreign-language reading tools such as [Chunk Reader](https://github.com/duzui300/chunk-reader) highlight prose one natural idea unit at a time using the browser CSS Custom Highlight API. This report documents how we built, scaled, debugged, distilled, compressed, and hardened a 9-language (`en`, `es`, `fr`, `ja`, `ko`, `de`, `zh`, `it`, `pt`) token-classification chunker in [`multilingual-idea-unit-chunker`](https://github.com/duzui300/multilingual-idea-unit-chunker) (with pretrained ONNX and PyTorch weights published on [Hugging Face](https://huggingface.co/duzui9039/multilingual-idea-unit-chunker)) across four iterative phases, covering both monolingual prose and mixed-script or code-switched text.
 
-Starting from a Phase 1 Wikipedia baseline (`1,347` training records, `112.63 MB` dynamic INT8 ONNX model, `0.8232` batched Macro-F1 and `3.54%` hard violations on `test_v1`), we evolved the system into two verified Phase 3 deployment artifacts with `0.00%` hard structural violations across every held-out benchmark:
+Starting from a Phase 1 Wikipedia baseline (`1,347` training records, `112.63 MB` dynamic INT8 ONNX model, `0.8232` batched Macro-F1 and `3.54%` hard violations on `test_v1`), we evolved the system into two verified deployment artifacts with `0.00%` hard structural violations across every held-out benchmark:
 
-1. **CPU and browser default (`MiniLM v3 KD Pruned 45k` INT8).** Distilling a 278M `FacebookAI/xlm-roberta-base` teacher into a 118M `microsoft/Multilingual-MiniLM-L12-H384` student, pruning the 250,002-token XLM-RoBERTa vocabulary by `82.0%` down to `45,000` tokens, and quantizing to dynamic QINT8 produces a `37.62 MB` ONNX model (`39.37 MB` combined with the `1.75 MB` `tokenizer.json`). On a laptop CPU, `OnnxChunker` loads in `348.66 ms`, peaks at `228.05 MB` RSS, runs 256-token inference in `35.23 ms` P50 (`52.02 ms` P95), and achieves `0.00%` hard violations across all `1,009` held-out test records (`test_v3`, `test_v2`, `test_v1`, and `golden`) and `58` long documents (`700` to `894` tokens). Paired with a 3-tier neural-probability 1D dynamic programming decoder, it produces strictly monotonic `S`, `M`, and `L` reading granularities across spaced and unspaced scripts.
-2. **GPU and WebGPU accuracy tier (`mmBERT-small v3` FP16).** Converting `jhu-clsp/mmBERT-small` v3 to mixed-precision FP16 ONNX halves disk footprint from `537.05 MB` to `269.18 MB` while keeping normalization, softmax, and reduction ops in FP32. It leads every deployment artifact on 5-register `test_v3` (`0.8408` Macro-F1, `0.8867` unlabeled F1), multi-domain `test_v2` (`0.8599`), and human `golden` (`0.8257`), also at `0.00%` hard violations.
+1. **CPU and browser default (`MiniLM v4 KD Pruned 45k` INT8).** Expanding training to `16,265` records across `4,235` distinct canonical documents with `2,968 / 2,996` authentic mixed-script, same-script, bilingual, and modern-prose paragraphs, distilling a 278M `FacebookAI/xlm-roberta-base` v4 teacher into `microsoft/Multilingual-MiniLM-L12-H384`, pruning the 250,002-token vocabulary by `82.0%` down to `45,000` tokens, and quantizing to dynamic QINT8 produces a `37.62 MiB` (`39,449,300` bytes) ONNX model (`39.37 MiB` total browser bundle with `1.74 MiB` `tokenizer.json` and `inference_config.json`). It achieves `0.00%` hard violations across all 6 held-out splits (`test_v1`, `test_v2`, `test_v3`, `golden`, `test_v4`, and the blind 88-item `probe_v4`), gains `+9.03` Macro-F1 points on `test_v4` (`0.7333` to `0.8236`) and `+8.62` on blind `probe_v4` (`0.6828` to `0.7690`, and `0.7863` under thinned `dp:standard` with both transitional DP bonuses retired), cuts raw script-switch false positives (`SSFPR`) by nearly 40% (`16.11%` to `9.84%`), and preserves monolingual accuracy (`+0.0194` on `golden`, `+0.0052` on `test_v2`). It runs in `37.4 ms` Python CPU P50 at 256 tokens, and ships directly inside `chunk-reader v0.5.0` via `onnxruntime-web` WASM (`451.4 ms` warm load, `26.6 ms` warm paragraph inference).
+2. **GPU and WebGPU monolingual accuracy tier (`mmBERT-small v3` FP16).** Converting `jhu-clsp/mmBERT-small` v3 to mixed-precision FP16 ONNX halves disk footprint from `537.05 MB` to `269.18 MB` while keeping normalization, softmax, and reduction ops in FP32. It leads monolingual deployment artifacts on 5-register `test_v3` (`0.8408` Macro-F1, `0.8867` unlabeled F1), multi-domain `test_v2` (`0.8599`), and human `golden` (`0.8257`), also at `0.00%` hard violations.
 
-Every number in this report comes from tracked artifacts in `outputs/` (`dataset_summary.json`, `dataset_v2_summary.json`, `dataset_v3_summary.json`, `dual_teacher_audit_*.json`, `smoke_parity.json`, `live_onnx_verify.json`, and per-model `eval_report.json`, `prune_report.json`, `seam_report.json`, `rescue_report.json`, `fp16_report.json`, and `local_bench.json`) or reproducible verification checks run directly against the repository code and checkpoints.
+Every number in this report comes from tracked artifacts in `outputs/` (`dataset_summary.json`, `dataset_v2_summary.json`, `dataset_v3_summary.json`, `dataset_v4_summary.json`, `dual_teacher_audit_*.json`, `phase4_teacher_b_calibration_88.json`, `phase4_v3_baseline_probe.json`, `phase4_v4_probe.json`, `smoke_parity.json`, `live_onnx_verify.json`, and per-model `eval_report.json`, `prune_report.json`, `seam_report.json`, `rescue_report.json`, `fp16_report.json`, and `local_bench.json`) or reproducible verification checks run directly against the repository code and checkpoints.
 
 ## Task definition and architecture overview
 
@@ -47,7 +47,7 @@ flowchart LR
     H --> I["Local HTTP Server or Browser Extension (Chunk Reader)"]
 ```
 
-## The three-phase iterative arc
+## The four-phase iterative arc
 
 Each phase targeted the largest bottleneck measured in the prior phase rather than adding speculative complexity.
 
@@ -55,29 +55,26 @@ Each phase targeted the largest bottleneck measured in the prior phase rather th
 flowchart LR
     P1["Phase 1 (v1): 1,347 Wiki Train Records | 112.63 MB INT8 | 3.54% Violations"] --> P2["Phase 2 (v2): 6,692 Multi-Domain Records | 39.37 MB 45k Pruned | 3-Tier DP S/M/L"]
     P2 --> P3["Phase 3 (v3): 13,266 5-Register Records | Gated XLM-R KD | 0.00% Violations"]
+    P3 --> P4["Phase 4 (v4): 16,265 Mixed & Modern Records | 39.37 MiB INT8 | Thinned DP + Browser WASM"]
 ```
 
 ### Cross-phase benchmark comparison
 
-Batched ONNX Runtime evaluation (`eval_report.json` and `prune_report.json`) pads micro-batches of 16 or 32 items to the longest sequence in the batch, which changes dynamic activation quantization scales relative to unpadded single-request inference (`batch_size=1` in `OnnxChunker`, recorded in `live_onnx_verify.json` and `local_bench.json`). The table below separates batched ORT metrics from live `BS=1` metrics explicitly.
+Batched ONNX Runtime evaluation (`eval_report.json` and `prune_report.json`) pads micro-batches of 16 or 32 items to the longest sequence in the batch, which changes dynamic activation quantization scales relative to unpadded single-request inference (`batch_size=1` in `OnnxChunker`, recorded in `live_onnx_verify.json`, `local_bench.json`, and Phase 4 6-holdout evaluations). The table below separates batched ORT metrics from live `BS=1` metrics explicitly.
 
-| Metric | Phase 1: MiniLM v1 (250k INT8) | Phase 2: MiniLM v2 Pruned 45k (INT8) | Phase 3: MiniLM v3 KD Pruned 45k (INT8) | Phase 3: mmBERT-small v3 (FP16) |
-| :--- | ---: | ---: | ---: | ---: |
-| Valid raw paragraphs added | 1,337 (99.04% pass) | 5,354 (99.15% pass) | 6,227 (98.84% pass) | 6,227 (98.84% pass) |
-| Train records (packed + aug) | 1,347 | 6,692 | 13,266 | 13,266 |
-| Non-Wikipedia share in train | 0.00% | 45.42% | 71.94% | 71.94% |
-| Dual-teacher blind audit (matched) | 89 / 90 | 88 / 90 | 90 / 90 | 90 / 90 |
-| Dual-teacher Unlabeled / Exact F1 | 0.8554 / 0.7548 | 0.8188 / 0.7392 | 0.8388 / 0.7538 | 0.8388 / 0.7538 |
-| ONNX weight size (total bundle) | 112.63 MB (250k vocab) | 37.62 MB (39.37 MB) | 37.62 MB (39.37 MB) | 269.18 MB (FP16) |
-| `test_v1` Macro-F1 (`n=113`, Wiki) | 0.8232 batched (0.8266 BS=1) | 0.8402 batched | **0.8578** BS=1 | Not eval |
-| `test_v2` Macro-F1 (`n=395`, multi) | Not eval | 0.8344 batched | 0.8405 batched (0.8374 BS=1) | **0.8599** batched |
-| `test_v3` Macro-F1 (`n=481`, 5-reg) | Not eval | Not eval | 0.8299 batched (0.8295 BS=1) | **0.8408** batched |
-| Tier 1 `golden` Macro-F1 (`n=20`) | 0.8191 (PyTorch) | 0.8140 batched | 0.7968 batched (0.8031 BS=1) | **0.8257** batched |
-| Held-out hard violation rate | 3.54% batched (2.65% BS=1) | 3.54% (`test_v2`) | **0.00%** (1,009 records) | **0.00%** (896 records) |
-| Long-doc seam Macro-F1 (viol rate) | Not eval | 0.8255 (9.52%, 42 docs) | **0.8247 (0.00%, 58 docs)** | Not eval |
-| Comma-drop delta (PyTorch) | -0.1175 (584 commas) | -0.0556 (1,350 commas) | -0.0542 (1,954 commas) | **-0.0506** (1,954 commas) |
-| Local laptop CPU 256 / 512 P50 | 13.53 / 30.43 ms (raw ORT) | 32.45 / 115.14 ms (`OnnxChunker`) | 35.23 / 120.94 ms (`OnnxChunker`) | GPU or WebGPU target |
-| Local standalone peak RSS | Not measured | 264.28 MB (`seam-eval`) | **228.05 MB** (`local_bench`) | GPU or WebGPU target |
+| Metric | Phase 1: MiniLM v1 (250k INT8) | Phase 2: MiniLM v2 Pruned 45k (INT8) | Phase 3: MiniLM v3 KD Pruned 45k (INT8) | Phase 3: mmBERT-small v3 (FP16) | Phase 4: MiniLM v4 KD Pruned 45k (INT8) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| Valid raw paragraphs added | 1,337 (99.04% pass) | 5,354 (99.15% pass) | 6,227 (98.84% pass) | 6,227 (98.84% pass) | 2,968 (99.07% pass) |
+| Train records (packed + aug) | 1,347 | 6,692 | 13,266 | 13,266 | 16,265 (`4,235` docs) |
+| ONNX weight size (total bundle) | 112.63 MB (250k vocab) | 37.62 MB (39.37 MB) | 37.62 MB (39.37 MB) | 269.18 MB (FP16) | **37.62 MiB (39.37 MiB)** |
+| `test_v1` Macro-F1 (`n=113`, Wiki) | 0.8232 batched (0.8266 BS=1) | 0.8402 batched | **0.8578** (0.8575 BS=1) | Not eval | 0.8566 BS=1 (0.8925 Unlab) |
+| `test_v2` Macro-F1 (`n=395`, multi) | Not eval | 0.8344 batched | 0.8405 batched (0.8371 BS=1) | **0.8599** batched | 0.8423 BS=1 (0.8886 Unlab) |
+| `test_v3` Macro-F1 (`n=481`, 5-reg) | Not eval | Not eval | 0.8299 batched (0.8295 BS=1) | **0.8408** batched | 0.8294 BS=1 (0.8794 Unlab) |
+| Tier 1 `golden` Macro-F1 (`n=20`) | 0.8191 (PyTorch) | 0.8140 batched | 0.7968 batched (0.8031 BS=1) | **0.8257** batched | 0.8225 BS=1 (0.8448 Unlab) |
+| `test_v4` Macro-F1 (`n=264`, mixed/mod) | Not eval | Not eval | 0.7333 BS=1 | Not eval | **0.8236 BS=1 (0.8549 Unlab)** |
+| `probe_v4` Macro-F1 (`n=88`, blind) | Not eval | Not eval | 0.6828 argmax / 0.7345 DP | Not eval | **0.7690 argmax / 0.7863 DP** |
+| Held-out hard violation rate | 3.54% batched (2.65% BS=1) | 3.54% (`test_v2`) | **0.00%** (1,009 records) | **0.00%** (896 records) | **0.00%** (all 6 holdouts) |
+| Local laptop CPU 256 P50 / WASM | 13.53 ms (raw ORT) | 32.45 ms (`OnnxChunker`) | 35.23 ms (`OnnxChunker`) | GPU or WebGPU target | **37.4 ms CPU / 26.6 ms WASM** |
 
 Note two measurement confounds in the table above. First, Phase 1 latency (`13.53 ms / 30.43 ms`) timed raw `onnxruntime` forward calls in `eval_report.json` on a desktop-class laptop CPU, whereas Phase 2 (`32.45 ms / 115.14 ms`) and Phase 3 (`35.23 ms / 120.94 ms`) timed end-to-end `OnnxChunker` inference including tokenization and post-processing on the same local Windows laptop (`local_bench.json`). Second, Phase 1 `MiniLM` INT8 gained `+0.0034` Macro-F1 under unpadded `BS=1` (`0.8266` vs `0.8232`) because removing batch padding eliminated cross-sample dynamic activation scale distortion.
 
@@ -234,22 +231,60 @@ Wiring the frozen teacher into `train_and_eval.py` caught one last subtle mismat
 
 Distilling `xlmr_v3_teacher` into `minilm_v3_kd` (`5` epochs, `lr=3e-5`, `kd_alpha=0.5`, `kd_temp=2.0`, `1,260.37 s` on T4, combining class-weighted CE and class-weighted temperature-scaled KL divergence inside `run_accumulation_group`) lowered `best_val_loss` from `0.1659` (`minilm_v3_label`) to `0.1611` (`-0.0048`) and produced the strongest PyTorch MiniLM v3 metrics on `val_v3` (`0.8331`), `test_v2` (`0.8488`), `golden` (`0.8097`), and comma-stripped robustness (`-0.0542` vs `-0.0583` for `minilm_v3_label` and `-0.0561` for `minilm_v3_ignore`).
 
+## Phase 4. Mixed-text generalization, modern prose, and decoder thinning
+
+Phases 1 to 3 established strong monolingual chunking across all 9 languages, but real web reading frequently mixes scripts inside a sentence (such as English technical terms inside Chinese, Japanese, or Korean prose), combines bilingual translation blocks, or uses modern essay conventions like unspaced em-dash parentheticals and inline `(1)`/`(2)` markers. Phase 4 targeted three concrete goals without changing the `Multilingual-MiniLM-L12-H384` encoder architecture: eliminate spurious breaks at script switches, generalize cleanly to modern analytical prose, and retire transitional decoder heuristics by absorbing those patterns into model weights. Full design notes and checklists live in [docs/phase4-mixed-text-plan.md](phase4-mixed-text-plan.md).
+
+### Dataset v4 and blind Golden Probe
+
+We collected `2,996` zero-leakage paragraphs from `1,279` distinct source documents spanning seven Phase 4 strata: `zh+en` (`550`), `ja+en` (`550`), `ko+en` (`400`), `modern_prose` (`900` from LessWrong, arXiv CS/AI, Transformer Circuits, Anthropic Alignment, Lilian Weng, Colah, Karpathy, and Hugging Face Blog), `fr+en` (`200`), `es+en` (`196`), and `bilingual` (`en+zh`, `en+ja`, `en+ko`, `200`).
+
+Before annotating the full batch, we validated Teacher B v4 against the strictly blind-annotated 88-item Golden Probe (`data/probe_v4_mixed.jsonl`, `0` leaks) using blind-Helium calibration (`98.86%` pass rate, Macro-F1 `0.7579`, `SSFPR 5.82%`). Teacher B v4 then annotated `2,968 / 2,996` valid Phase 4 paragraphs (`99.07%` pass rate). Merging leak-filtered raw records (`v1=1,113`, `v2=4,505`, `v3=5,270`, `v4=2,515`) with packing and comma-drop augmentation built `train_v4` (`16,265` records across `4,235` distinct canonical documents, `outputs/dataset_v4_summary.json`), alongside zero-leakage holdouts `val_v4` (`189`), `test_v4` (`264`), and combined validation `val_v3_v4` (`663`).
+
+### Teacher v4, student distillation, and 6-holdout verification
+
+Training the same-tokenizer `FacebookAI/xlm-roberta-base` v4 teacher (`4` epochs, `bf16`) reached `0.8322` Macro-F1 (`0.8604` Unlab) on `test_v4`, `0.7677` on `probe_v4`, `0.8433` on `test_v3`, `0.8604` on `test_v2`, `0.8640` on `test_v1`, and `0.8306` on `golden`, with `0.00%` hard violations on every split. Distilling this teacher into `Multilingual-MiniLM-L12-H384`, re-pruning the vocabulary to `45,000` tokens across `train_v4` and `val_v3_v4`, and exporting dynamic QINT8 produced `v4/minilm_v4_pruned45k/`: `37.62 MiB` (`39,449,300` bytes) `model_int8.onnx` plus `1.74 MiB` `tokenizer.json` and `inference_config.json` (`39.37 MiB` total browser bundle, `37.4 ms` Python CPU P50 at 256 tokens).
+
+Comparing v3 and v4 pruned INT8 models under identical `argmax` decoding confirms large mixed-text and modern-prose gains with zero catastrophic forgetting and `0.00%` hard violations across all 6 holdouts:
+
+| Holdout split | `n` | MiniLM v3 45k INT8 Macro (Unlab) | MiniLM v4 45k INT8 Macro (Unlab) | Macro delta | Unlab delta |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `test_v1` | 113 | 0.8575 (0.8845) | 0.8566 (0.8925) | -0.0009 | +0.0080 |
+| `test_v2` | 395 | 0.8371 (0.8799) | **0.8423 (0.8886)** | +0.0052 | +0.0087 |
+| `test_v3` | 481 | 0.8295 (0.8753) | 0.8294 (0.8794) | -0.0001 | +0.0041 |
+| `golden` | 20 | 0.8031 (0.8228) | **0.8225 (0.8448)** | **+0.0194** | +0.0220 |
+| `test_v4` | 264 | 0.7333 (0.7983) | **0.8236 (0.8549)** | **+0.0903** | +0.0566 |
+| `probe_v4` (blind) | 88 | 0.6828 (0.7137) | **0.7690 (0.7996)** | **+0.0862** | +0.0859 |
+
+### Decoder thinning and disaggregated `probe_v4` diagnostics
+
+Because v4 learned calibrated probabilities on unspaced em-dash clauses and inline markers directly from Phase 4 data, we retired both transitional DP bonuses from the decoder: the `-0.50` em/en-dash boundary bonus and the `-0.65` `(1)`/`(2)` inline-list bonus. On the blind 88-item `probe_v4` under thinned `dp:standard`, `MiniLM v4 KD Pruned 45k` INT8 maintained `0.00%` hard violations and `100%` `S/M/L` monotonicity while improving every diagnostic metric:
+
+- **Overall `dp:standard`:** Macro-F1 rose from `0.7345` (v3) to `0.7863` (`+0.0518`), with `0.8463` unlabeled F1.
+- **Per-slice gains:** `cross_script` rose from `0.6814` to `0.7833` (`+10.19` pts, led by `zh+en +16.23`, `ja+en +10.20`, and `ko+en +3.72`), `modern_prose` rose from `0.7360` to `0.8240` (`+8.80` pts; Unlab `0.8689`), `same_script` rose from `0.7868` to `0.8296` (`+4.28` pts), and `bilingual` Unlab rose from `0.8046` to `0.8152` (`argmax` Unlab `0.7470` to `0.8280`).
+- **Script-switch false positives (`SSFPR`):** Raw neural `raw_argmax` `SSFPR` fell nearly 40%, from `16.11%` (`72/447`) down to `9.84%` (`44/447`), while `dp:standard` script-switch recall rose from `78.33%` to `83.33%`.
+- **Guard intervention rate (`GIR`):** Dropped from `0.28%` to `0.17%` (`2/1,190`), reaching `0.00%` on both `cross_script` and `bilingual` slices.
+
+### In-browser WASM release (`chunk-reader v0.5.0`)
+
+`MiniLM v4 KD Pruned 45k` INT8 now ships directly inside `chunk-reader v0.5.0` (`chunk-reader-onnx-v4` browser cache, which automatically cleans up legacy `v3` cache entries). Running via `onnxruntime-web` WASM in an MV3 Offscreen Document, it achieves `451.4 ms` warm WASM load and `26.6 ms` warm WASM paragraph inference in Chrome/Edge. The thinned TypeScript decoder matches Python at `98.24%` boundary F1 (`85/100` exact across 20 parity cases including 8 Phase 4 mixed and modern-prose cases; `103/103` extension tests passing). To enforce the model's natural-language reading contract on technical web pages, `chunk-reader v0.5.0` DOM extraction skips `<pre>`/code containers, native `<math>`/KaTeX/MathJax display blocks, and dense data tables while preserving inline `<code>` spans and surrounding prose.
+
 ## Final deployment architecture and recommendations
 
-Phase 3 yields clear, hardware-specific deployment recommendations:
+Phase 4 yields clear, hardware-specific deployment recommendations:
 
-| Target environment | Recommended artifact | Bundle size | `test_v3` / `test_v2` / `golden` Macro-F1 | Hard violations | Runtime notes |
-| :--- | :--- | ---: | ---: | ---: | :--- |
-| **CPU and browser (default)** | `MiniLM v3 KD Pruned 45k` INT8 | **39.37 MB** (`37.62` ONNX + `1.75` tok) | `0.8299` / `0.8405` / `0.7968` (`0.8295` / `0.8374` / `0.8031` BS=1) | **0.00%** (`1,009` recs + `58` long docs) | `35.23 ms` 256-tok P50 laptop CPU, `228.05 MB` peak RSS, beats `115 MB` XLM-R INT8 |
-| **GPU and WebGPU (max accuracy)** | `mmBERT-small v3` FP16 | 269.18 MB (FP16 ONNX) | **`0.8408` / `0.8599` / `0.8257`** | **0.00%** (`896` recs) | Mixed-precision FP16 (`ort_transformers_fp16`). Never ship INT8 for ModernBERT. |
-| **Server CPU FP32 (optional)** | `XLM-R-base v3 Pruned 45k` FP32 | 458.09 MB (FP32 ONNX) | `0.8406` / `0.8617` / `0.8321` | **0.00%** (`896` recs) | Use only when RAM and latency are unconstrained. Avoid its `115.29 MB` INT8 variant. |
+| Target environment | Recommended artifact | Bundle size | Key Macro-F1 metrics | Hard violations | Runtime notes |
+| :--- | :--- | ---: | :--- | ---: | :--- |
+| **CPU and browser (default)** | `MiniLM v4 KD Pruned 45k` INT8 | **39.37 MiB** (`37.62` ONNX + `1.74` tok) | `0.8236` `test_v4`, `0.7863` `probe_v4` (`dp:standard`), `0.8294` `test_v3`, `0.8423` `test_v2`, `0.8225` `golden` | **0.00%** (all 6 holdouts) | `37.4 ms` 256-tok P50 Python CPU; `451.4 ms` warm WASM load and `26.6 ms` warm WASM inference in `chunk-reader v0.5.0` |
+| **GPU and WebGPU (monolingual max accuracy)** | `mmBERT-small v3` FP16 | 269.18 MB (FP16 ONNX) | **`0.8408` `test_v3` / `0.8599` `test_v2` / `0.8257` `golden`** | **0.00%** (`896` recs) | Mixed-precision FP16 (`ort_transformers_fp16`). Never ship INT8 for ModernBERT. |
+| **Server CPU FP32 (optional)** | `XLM-R-base v3 Pruned 45k` FP32 | 458.09 MB (FP32 ONNX) | `0.8406` `test_v3` / `0.8617` `test_v2` / `0.8321` `golden` | **0.00%** (`896` recs) | Use only when RAM and latency are unconstrained. Avoid its `115.29 MB` INT8 variant. |
 
-In production, `scripts/run_server.py` serves `outputs/minilm_v3_pruned45k/model_int8.onnx` over localhost (`http://127.0.0.1:8765`, `GET /health` and `POST /chunk`) for the [Chunk Reader](https://github.com/duzui300/chunk-reader) Manifest V3 extension, which falls back to its built-in offline rule engine whenever the local server is stopped. The `39.37 MB` total bundle size also clears the footprint threshold for direct client-side caching via ONNX Runtime Web.
+In production, [Chunk Reader](https://github.com/duzui300/chunk-reader) (`v0.5.0`) downloads and runs `v4/minilm_v4_pruned45k` (`39.37 MiB`) directly inside Chrome/Edge via `onnxruntime-web` WASM with zero Python setup, and optionally connects to `scripts/run_server.py` over localhost (`http://127.0.0.1:8765`, `GET /health` and `POST /chunk`). When ONNX is stopped, the extension falls back to its built-in offline rule engine.
 
 ## Known limitations and future work
 
 1. **Chinese `level_1` ceiling (`0.6816` on MiniLM INT8, `0.7097` on mmBERT FP16).** Chinese unlabeled boundary detection reached `0.8812` on MiniLM INT8 and `0.8949` on mmBERT FP16, well above Phase 2, but fine-grained `level_1` vs `level_2` distinction remains the lowest across all 9 languages. This matches the v3 blind dual-teacher audit, where Chinese exact agreement (`0.6957`) trailed every language except Portuguese (`0.6728`).
-2. **Tier 2 human golden benchmark expansion.** The locked human-reviewed golden set (`phase1/tier1_seed_golden.jsonl`) covers 20 paragraphs across four Tier 1 languages (`en`, `es`, `ja`, `zh`). Adding a human-reviewed golden benchmark for the five Tier 2 languages (`de`, `fr`, `it`, `ko`, `pt`) will remove reliance on teacher-labeled held-out tests for those languages.
+2. **Tier 2 human golden benchmark expansion.** The locked monolingual human-reviewed golden set (`phase1/tier1_seed_golden.jsonl`) covers 20 paragraphs across four Tier 1 languages (`en`, `es`, `ja`, `zh`), complemented by the blind 88-item Phase 4 mixed and modern-prose Golden Probe (`data/probe_v4_mixed.jsonl`). Adding a native-speaker monolingual golden benchmark for the five Tier 2 languages (`de`, `fr`, `it`, `ko`, `pt`) will further reduce reliance on teacher-labeled held-out tests for those languages.
 3. **Japanese multi-character particle-verb subword straddling.** Japanese still has `5.54%` token straddling on `test_v3` because SentencePiece fuses adjacent morphemes without punctuation. Testing morphological pre-splitting or a Japanese-enriched subword vocabulary could raise the Japanese token-boundary ceiling.
-4. **Quantization-aware training (QAT).** Post-training dynamic INT8 cost `XLM-R-base` `-0.0116` Macro-F1 while costing `MiniLM v3 KD` only `-0.0025`. QAT is the clearest path if a future CPU release targets `> 0.835` Macro-F1 on `test_v3` without giving up INT8 speed.
-5. **In-browser Transformers.js and ONNX Runtime Web packaging.** Bundling `minilm_v3_pruned45k` (`39.37 MB` total) with WebAssembly inference (and optional WebGPU FP16 loading for `mmBERT-small v3` at `269.18 MB`) inside the browser extension will remove the local Python server step for desktop users.
+4. **Quantization-aware training (QAT).** Post-training dynamic INT8 cost `XLM-R-base` `-0.0116` Macro-F1 while costing `MiniLM` only `-0.0025`. QAT is the clearest path if a future CPU release targets higher Macro-F1 without giving up INT8 speed.
+5. **Optional WebGPU FP16 tier.** Client-side WebAssembly inference for `minilm_v4_pruned45k` (`39.37 MiB`) is now shipped in `chunk-reader v0.5.0`. Optional WebGPU FP16 loading for a larger v4-trained `mmBERT-small` (`~269 MB`) remains a future enhancement for users who prioritize maximum accuracy on GPU-equipped desktops.

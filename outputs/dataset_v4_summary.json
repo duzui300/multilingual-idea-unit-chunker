@@ -1,0 +1,468 @@
+{
+  "config": {
+    "v1_train": "data\\teacher_b_1350.jsonl",
+    "v2_teacher": "data\\teacher_b_v2_5400.jsonl",
+    "v3_teacher": "data\\teacher_b_v3_6300.jsonl",
+    "v4_teacher": "data\\teacher_b_v4_3000.jsonl",
+    "stratum_quotas": {
+      "zh+en": {
+        "val": 30,
+        "test": 45
+      },
+      "ja+en": {
+        "val": 30,
+        "test": 45
+      },
+      "ko+en": {
+        "val": 25,
+        "test": 35
+      },
+      "modern_prose": {
+        "val": 50,
+        "test": 75
+      },
+      "es+en": {
+        "val": 15,
+        "test": 20
+      },
+      "fr+en": {
+        "val": 15,
+        "test": 20
+      },
+      "bilingual": {
+        "val": 15,
+        "test": 20
+      }
+    },
+    "max_pack_chars": 1250,
+    "min_pack_items": 1,
+    "max_pack_items": 4,
+    "single_item_prob": 0.4,
+    "comma_drop_rate": 0.15,
+    "zh_comma_drop_rate": 0.35,
+    "comma_drop_prob": 0.5,
+    "v4_upsample": 1.0,
+    "seed": 202604
+  },
+  "protected_holdout_counts": {
+    "data\\val.jsonl": 108,
+    "data\\test.jsonl": 113,
+    "data\\val_v2.jsonl": 454,
+    "data\\test_v2.jsonl": 395,
+    "data\\val_v3.jsonl": 474,
+    "data\\test_v3.jsonl": 481,
+    "phase1\\tier1_seed_golden.jsonl": 20,
+    "data\\probe_v4_mixed.jsonl": 88
+  },
+  "protected_holdout_canon_docs": 997,
+  "input_filter_stats": {
+    "v1_train": {
+      "input": 1337,
+      "skipped_derived": 0,
+      "blocked_leak": 221,
+      "invalid": 3,
+      "kept": 1113
+    },
+    "v2_teacher": {
+      "input": 5354,
+      "skipped_derived": 0,
+      "blocked_leak": 849,
+      "invalid": 0,
+      "kept": 4505
+    },
+    "v3_teacher": {
+      "input": 6227,
+      "skipped_derived": 0,
+      "blocked_leak": 955,
+      "invalid": 2,
+      "kept": 5270
+    },
+    "v4_teacher": {
+      "input": 2968,
+      "skipped_derived": 0,
+      "blocked_leak": 0,
+      "invalid": 0,
+      "kept": 2968
+    }
+  },
+  "v4_splits_raw": {
+    "train": 2515,
+    "val": 189,
+    "test": 264
+  },
+  "v4_splits_by_stratum": {
+    "train": {
+      "bilingual": 158,
+      "es+en": 160,
+      "fr+en": 162,
+      "ja+en": 467,
+      "ko+en": 337,
+      "modern_prose": 761,
+      "zh+en": 470
+    },
+    "val": {
+      "bilingual": 15,
+      "es+en": 15,
+      "fr+en": 16,
+      "ja+en": 31,
+      "ko+en": 25,
+      "modern_prose": 56,
+      "zh+en": 31
+    },
+    "test": {
+      "bilingual": 20,
+      "es+en": 20,
+      "fr+en": 20,
+      "ja+en": 45,
+      "ko+en": 36,
+      "modern_prose": 77,
+      "zh+en": 46
+    }
+  },
+  "monolingual_base_raw_count": 10888,
+  "v4_train_raw_count": 2515,
+  "combined_train_raw_count": 13403,
+  "train_v4_count": 16265,
+  "val_v4_count": 189,
+  "test_v4_count": 264,
+  "distinct_canon_docs": {
+    "train_v4": 4235,
+    "val_v4": 87,
+    "test_v4": 113
+  },
+  "per_lang_counts": {
+    "train_v4": {
+      "de": 1389,
+      "en": 2466,
+      "es": 1702,
+      "fr": 1678,
+      "it": 1488,
+      "ja": 2090,
+      "ko": 1911,
+      "pt": 1488,
+      "zh": 2053
+    },
+    "val_v4": {
+      "en": 62,
+      "es": 15,
+      "fr": 16,
+      "ja": 32,
+      "ko": 29,
+      "zh": 35
+    },
+    "test_v4": {
+      "en": 90,
+      "es": 20,
+      "fr": 20,
+      "ja": 47,
+      "ko": 37,
+      "zh": 50
+    }
+  },
+  "per_slice_counts": {
+    "train_v4": {
+      "bilingual": 158,
+      "cross_script": 1545,
+      "modern_prose": 901,
+      "monolingual": 13270,
+      "same_script": 391
+    },
+    "val_v4": {
+      "bilingual": 15,
+      "cross_script": 87,
+      "modern_prose": 56,
+      "same_script": 31
+    },
+    "test_v4": {
+      "bilingual": 20,
+      "cross_script": 127,
+      "modern_prose": 77,
+      "same_script": 40
+    }
+  },
+  "per_lang_pair_counts": {
+    "train_v4": {
+      "de": 1389,
+      "en": 2371,
+      "en+ja": 41,
+      "en+ko": 38,
+      "en+zh": 79,
+      "es": 1504,
+      "es+en": 198,
+      "fr": 1485,
+      "fr+en": 193,
+      "it": 1488,
+      "ja": 1496,
+      "ja+en": 580,
+      "ko": 1493,
+      "ko+en": 400,
+      "pt": 1488,
+      "zh": 1457,
+      "zh+en": 565
+    },
+    "val_v4": {
+      "en": 56,
+      "en+ja": 4,
+      "en+ko": 4,
+      "en+zh": 7,
+      "es+en": 15,
+      "fr+en": 16,
+      "ja+en": 31,
+      "ko+en": 25,
+      "zh+en": 31
+    },
+    "test_v4": {
+      "en": 77,
+      "en+ja": 5,
+      "en+ko": 5,
+      "en+zh": 10,
+      "es+en": 20,
+      "fr+en": 20,
+      "ja+en": 45,
+      "ko+en": 36,
+      "zh+en": 46
+    }
+  },
+  "per_source_counts": {
+    "train_v4": {
+      "alignment.anthropic.com": 81,
+      "arxiv": 193,
+      "bilingual_wikipedia": 158,
+      "colah.github.io": 42,
+      "es.wikibooks.org": 21,
+      "es.wikipedia.org": 177,
+      "fr.wikibooks.org": 9,
+      "fr.wikipedia.org": 184,
+      "huggingface.co/blog": 40,
+      "ja.wikibooks.org": 50,
+      "ja.wikipedia.org": 525,
+      "ja.wikiversity.org": 5,
+      "karpathy.github.io": 37,
+      "ko.wikibooks.org": 14,
+      "ko.wikipedia.org": 382,
+      "ko.wikiversity.org": 4,
+      "lesswrong.com": 324,
+      "lilianweng.github.io": 78,
+      "transformer-circuits.pub": 106,
+      "wikibooks": 2572,
+      "wikinews": 2284,
+      "wikipedia": 3749,
+      "wikisource": 1625,
+      "wikiversity": 956,
+      "wikivoyage": 2084,
+      "zh.wikibooks.org": 21,
+      "zh.wikipedia.org": 533,
+      "zh.wikiversity.org": 11
+    },
+    "val_v4": {
+      "alignment.anthropic.com": 5,
+      "arxiv": 13,
+      "bilingual_wikipedia": 15,
+      "colah.github.io": 4,
+      "es.wikipedia.org": 15,
+      "fr.wikibooks.org": 1,
+      "fr.wikipedia.org": 15,
+      "huggingface.co/blog": 4,
+      "ja.wikipedia.org": 31,
+      "karpathy.github.io": 5,
+      "ko.wikipedia.org": 25,
+      "lesswrong.com": 15,
+      "lilianweng.github.io": 5,
+      "transformer-circuits.pub": 5,
+      "zh.wikipedia.org": 29,
+      "zh.wikiversity.org": 2
+    },
+    "test_v4": {
+      "alignment.anthropic.com": 5,
+      "arxiv": 19,
+      "bilingual_wikipedia": 20,
+      "colah.github.io": 5,
+      "es.wikipedia.org": 20,
+      "fr.wikipedia.org": 20,
+      "huggingface.co/blog": 3,
+      "ja.wikibooks.org": 3,
+      "ja.wikipedia.org": 42,
+      "karpathy.github.io": 5,
+      "ko.wikipedia.org": 36,
+      "lesswrong.com": 25,
+      "lilianweng.github.io": 5,
+      "transformer-circuits.pub": 10,
+      "zh.wikibooks.org": 6,
+      "zh.wikipedia.org": 40
+    }
+  },
+  "per_dataset_source_counts": {
+    "train_v4": {
+      "v1": 1363,
+      "v2": 5500,
+      "v3": 6407,
+      "v4": 2995
+    },
+    "val_v4": {
+      "v4": 189
+    },
+    "test_v4": {
+      "v4": 264
+    }
+  },
+  "comma_drop_augmentation_by_lang": {
+    "de": {
+      "total": 1389,
+      "eligible": 1226,
+      "protected": 0,
+      "attempted": 186,
+      "accepted": 182,
+      "fallback": 4
+    },
+    "en": {
+      "total": 2466,
+      "eligible": 1914,
+      "protected": 404,
+      "attempted": 287,
+      "accepted": 286,
+      "fallback": 1
+    },
+    "es": {
+      "total": 1703,
+      "eligible": 1611,
+      "protected": 0,
+      "attempted": 251,
+      "accepted": 250,
+      "fallback": 1
+    },
+    "fr": {
+      "total": 1678,
+      "eligible": 1562,
+      "protected": 0,
+      "attempted": 247,
+      "accepted": 246,
+      "fallback": 1
+    },
+    "it": {
+      "total": 1488,
+      "eligible": 1388,
+      "protected": 0,
+      "attempted": 194,
+      "accepted": 194,
+      "fallback": 0
+    },
+    "ja": {
+      "total": 2092,
+      "eligible": 2048,
+      "protected": 14,
+      "attempted": 290,
+      "accepted": 280,
+      "fallback": 10
+    },
+    "ko": {
+      "total": 1911,
+      "eligible": 1539,
+      "protected": 18,
+      "attempted": 215,
+      "accepted": 215,
+      "fallback": 0
+    },
+    "pt": {
+      "total": 1488,
+      "eligible": 1434,
+      "protected": 0,
+      "attempted": 223,
+      "accepted": 223,
+      "fallback": 0
+    },
+    "zh": {
+      "total": 2055,
+      "eligible": 2006,
+      "protected": 31,
+      "attempted": 748,
+      "accepted": 736,
+      "fallback": 12
+    }
+  },
+  "comma_drop_protected_by_slice": {
+    "bilingual": 158,
+    "modern_prose": 309
+  },
+  "zero_leakage_checks": {
+    "train_vs_all_holdouts_doc_overlap": 0,
+    "train_vs_all_holdouts_text_overlap": 0,
+    "val_vs_test_v4_doc_overlap": 0,
+    "val_vs_test_v4_text_overlap": 0,
+    "val_v4_vs_prior_holdouts_doc_overlap": 0,
+    "val_v4_vs_prior_holdouts_text_overlap": 0,
+    "test_v4_vs_prior_holdouts_doc_overlap": 0,
+    "test_v4_vs_prior_holdouts_text_overlap": 0
+  },
+  "leak_count": 0,
+  "bad_counts": {
+    "train_v4": 0,
+    "val_v4": 0,
+    "test_v4": 0
+  },
+  "train_v4_summary": {
+    "count": 16265,
+    "total_chunks": 288596,
+    "total_breaks": 272331,
+    "chunk_len_chars": {
+      "mean": 19.958,
+      "median": 18.0,
+      "p95": 42.0
+    },
+    "chunk_len_words": {
+      "mean": 3.198,
+      "median": 3.0,
+      "p95": 7.0
+    },
+    "level_counts": {
+      "level_1": 183816,
+      "level_2": 88515
+    },
+    "level_1_ratio": 0.675,
+    "level_2_ratio": 0.325,
+    "non_sentence_punct_level_2_share": 0.5291
+  },
+  "val_v4_summary": {
+    "count": 189,
+    "total_chunks": 3082,
+    "total_breaks": 2893,
+    "chunk_len_chars": {
+      "mean": 21.521,
+      "median": 18.0,
+      "p95": 46.0
+    },
+    "chunk_len_words": {
+      "mean": 3.255,
+      "median": 3.0,
+      "p95": 7.0
+    },
+    "level_counts": {
+      "level_1": 2072,
+      "level_2": 821
+    },
+    "level_1_ratio": 0.7162,
+    "level_2_ratio": 0.2838,
+    "non_sentence_punct_level_2_share": 0.3508
+  },
+  "test_v4_summary": {
+    "count": 264,
+    "total_chunks": 4206,
+    "total_breaks": 3942,
+    "chunk_len_chars": {
+      "mean": 22.055,
+      "median": 18.0,
+      "p95": 49.0
+    },
+    "chunk_len_words": {
+      "mean": 3.315,
+      "median": 3.0,
+      "p95": 8.0
+    },
+    "level_counts": {
+      "level_1": 2791,
+      "level_2": 1151
+    },
+    "level_1_ratio": 0.708,
+    "level_2_ratio": 0.292,
+    "non_sentence_punct_level_2_share": 0.3614
+  }
+}

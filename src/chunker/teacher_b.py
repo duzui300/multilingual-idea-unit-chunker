@@ -15,9 +15,20 @@ from typing import Any
 import httpx
 from openai import APIStatusError, APITimeoutError, APIConnectionError, OpenAI
 
-from .prompts import prompt_sha256, render_prompt
+from .prompts import (
+    ALT_MARKER_L1,
+    ALT_MARKER_L2,
+    prompt_sha256,
+    prompt_sha256_v4,
+    render_prompt,
+    render_prompt_v4,
+)
 from .schema import append_jsonl, read_jsonl, write_jsonl
-from .validator import parse_marked, validate_record
+from .server import detect_language
+from .validator import parse_marked, validate_bilingual_record, validate_record
+
+PROMPT_VERSIONS: tuple[str, ...] = ("v1", "v4")
+OPTIONAL_METADATA_KEYS: tuple[str, ...] = ("slice", "lang_pair", "source", "domain", "title")
 
 DEFAULT_BASE_URL = os.environ.get("TEACHER_B_BASE_URL", "http://127.0.0.1:8000")
 DEFAULT_MODEL = os.environ.get("TEACHER_B_MODEL", "deepseek-chat")
@@ -136,6 +147,45 @@ def _sum_usage(usages: list[dict[str, Any]]) -> dict[str, int]:
     return total
 
 
+def _resolve_lang(record: dict[str, Any]) -> str:
+    raw_lang = (record.get("lang") or "").strip().lower()
+    if not raw_lang or raw_lang == "auto":
+        return detect_language(record["text"])
+    return raw_lang
+
+
+def _resolve_doc_id(record: dict[str, Any]) -> str:
+    return str(record.get("doc_id") or record["id"])
+
+
+def _prompt_for_record(
+    record: dict[str, Any],
+    *,
+    lang: str,
+    prompt_version: str,
+) -> tuple[str, str, str, bool]:
+    text = record["text"]
+    if prompt_version == "v1":
+        sys_p, usr_p = render_prompt(lang, text)
+        return sys_p, usr_p, prompt_sha256(lang), False
+    if prompt_version == "v4":
+        slice_name = record.get("slice")
+        use_alt = "|" in text
+        sys_p, usr_p = render_prompt_v4(
+            lang,
+            text,
+            slice_name=slice_name,
+            use_alt_delimiters=use_alt,
+        )
+        p_hash = prompt_sha256_v4(
+            lang,
+            slice_name=slice_name,
+            use_alt_delimiters=use_alt,
+        )
+        return sys_p, usr_p, p_hash, use_alt
+    raise ValueError(f"unsupported prompt_version {prompt_version!r}; expected one of {PROMPT_VERSIONS}")
+
+
 def annotate_record(
     record: dict[str, Any],
     *,
@@ -143,11 +193,17 @@ def annotate_record(
     model: str = DEFAULT_MODEL,
     api_key: str | None = None,
     timeout: float = 90.0,
+    prompt_version: str = "v1",
 ) -> dict[str, Any]:
-    lang = record["lang"]
+    lang = _resolve_lang(record)
+    doc_id = _resolve_doc_id(record)
     text = record["text"]
-    system_prompt, user_prompt = render_prompt(lang, text)
-    p_hash = prompt_sha256(lang)
+    slice_name = record.get("slice")
+    system_prompt, user_prompt, p_hash, use_alt = _prompt_for_record(
+        record,
+        lang=lang,
+        prompt_version=prompt_version,
+    )
     messages: list[dict[str, str]] = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
@@ -162,6 +218,13 @@ def annotate_record(
     attempts = 0
     ok = False
     reasoning_accepted = True
+    is_bilingual = ("\n" in text) and (slice_name == "bilingual" or prompt_version == "v4")
+
+    marker_hint = (
+        f"`{ALT_MARKER_L1}` and `{ALT_MARKER_L2}` (keeping every literal `|` untouched)"
+        if use_alt
+        else "`|` and `||`"
+    )
 
     for attempt in range(1, 3):
         attempts = attempt
@@ -174,7 +237,7 @@ def annotate_record(
             include_reasoning_off=reasoning_accepted,
         )
         usages.append(usage)
-        parsed = parse_marked(text, raw_output)
+        parsed = parse_marked(text, raw_output, use_alt_delimiters=use_alt)
         if not parsed.ok:
             parse_err = parsed.error
             val_failures = []
@@ -188,7 +251,7 @@ def annotate_record(
                         "content": (
                             f"Your previous output failed validation with error `{parsed.error}` "
                             f"({parsed.detail}). Copy the input text VERBATIM without altering any "
-                            "character or whitespace, output ONLY the marked text with `|` and `||`, "
+                            f"character or whitespace, output ONLY the marked text with {marker_hint}, "
                             "and do not wrap it in markdown fences or commentary."
                         ),
                     },
@@ -197,7 +260,10 @@ def annotate_record(
             break
 
         parse_err = None
-        val = validate_record(text, parsed.breaks, lang)
+        if is_bilingual:
+            val = validate_bilingual_record(text, parsed.breaks, detect_lang=detect_language)
+        else:
+            val = validate_record(text, parsed.breaks, lang)
         val_failures = list(val.failures)
         val_warnings = list(val.warnings)
         if val.ok:
@@ -213,20 +279,22 @@ def annotate_record(
                     "role": "user",
                     "content": (
                         f"Your previous output failed chunk validation: {', '.join(val.failures)}. "
-                        "Fix those boundary errors while keeping the input text 100% verbatim and "
-                        "outputting ONLY the marked text."
+                        f"Fix those boundary errors using {marker_hint} while keeping the input "
+                        "text 100% verbatim and outputting ONLY the marked text."
                     ),
                 },
             ]
 
     trace: dict[str, Any] = {
         "id": record["id"],
-        "doc_id": record["doc_id"],
+        "doc_id": doc_id,
         "lang": lang,
         "text": text,
         "breaks": breaks,
         "model": model,
+        "prompt_version": prompt_version,
         "prompt_sha256": p_hash,
+        "use_alt_delimiters": use_alt,
         "ok": ok,
         "attempts": attempts,
         "parse_error": parse_err,
@@ -235,23 +303,21 @@ def annotate_record(
         "usage": _sum_usage(usages),
         "raw_output": raw_output,
     }
-    if "source" in record:
-        trace["source"] = record["source"]
-    if "domain" in record:
-        trace["domain"] = record["domain"]
+    for key in OPTIONAL_METADATA_KEYS:
+        if key in record:
+            trace[key] = record[key]
     return trace
 
 
 def _to_canonical(trace: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {
         "id": trace["id"],
-        "doc_id": trace["doc_id"],
+        "doc_id": _resolve_doc_id(trace),
         "lang": trace["lang"],
     }
-    if "source" in trace:
-        out["source"] = trace["source"]
-    if "domain" in trace:
-        out["domain"] = trace["domain"]
+    for key in OPTIONAL_METADATA_KEYS:
+        if key in trace:
+            out[key] = trace[key]
     out["text"] = trace["text"]
     out["breaks"] = trace["breaks"]
     return out
@@ -268,23 +334,33 @@ def run_batch(
     max_requests: int = 25,
     concurrency: int = 8,
     execute: bool = False,
+    prompt_version: str = "v1",
 ) -> dict[str, Any]:
+    if prompt_version not in PROMPT_VERSIONS:
+        raise ValueError(f"unsupported prompt_version {prompt_version!r}; expected one of {PROMPT_VERSIONS}")
+
     inputs = read_jsonl(input_path)
     completed = _load_completed_raw(raw_output_path)
     pending = [r for r in inputs if r["id"] not in completed]
     selected = pending[:max_requests] if max_requests > 0 else pending
 
-    langs_in_batch = sorted({r["lang"] for r in selected})
+    langs_in_batch = sorted({_resolve_lang(r) for r in selected})
+    if prompt_version == "v4":
+        hashes_by_lang = {lang: prompt_sha256_v4(lang) for lang in langs_in_batch}
+    else:
+        hashes_by_lang = {lang: prompt_sha256(lang) for lang in langs_in_batch}
+
     plan = {
         "dry_run": not execute,
         "base_url": base_url,
         "model": model,
+        "prompt_version": prompt_version,
         "input_total": len(inputs),
         "already_completed": len(completed),
         "pending_total": len(pending),
         "selected_for_run": len(selected),
         "concurrency": concurrency,
-        "prompt_sha256_by_lang": {lang: prompt_sha256(lang) for lang in langs_in_batch},
+        "prompt_sha256_by_lang": hashes_by_lang,
     }
     if not execute:
         return plan
@@ -296,7 +372,13 @@ def run_batch(
     total_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
     def _worker(rec: dict[str, Any]) -> dict[str, Any]:
-        return annotate_record(rec, base_url=base_url, model=model, api_key=api_key)
+        return annotate_record(
+            rec,
+            base_url=base_url,
+            model=model,
+            api_key=api_key,
+            prompt_version=prompt_version,
+        )
 
     with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
         future_map = {pool.submit(_worker, rec): rec for rec in selected}
@@ -305,14 +387,22 @@ def run_batch(
             try:
                 trace = future.result()
             except Exception as exc:
+                resolved_lang = _resolve_lang(rec)
+                p_hash = (
+                    prompt_sha256_v4(resolved_lang, slice_name=rec.get("slice"), use_alt_delimiters="|" in rec["text"])
+                    if prompt_version == "v4"
+                    else prompt_sha256(resolved_lang)
+                )
                 trace = {
                     "id": rec["id"],
-                    "doc_id": rec["doc_id"],
-                    "lang": rec["lang"],
+                    "doc_id": _resolve_doc_id(rec),
+                    "lang": resolved_lang,
                     "text": rec["text"],
                     "breaks": [],
                     "model": model,
-                    "prompt_sha256": prompt_sha256(rec["lang"]),
+                    "prompt_version": prompt_version,
+                    "prompt_sha256": p_hash,
+                    "use_alt_delimiters": (prompt_version == "v4") and ("|" in rec["text"]),
                     "ok": False,
                     "attempts": 1,
                     "parse_error": "REQUEST_ERROR",
@@ -321,6 +411,9 @@ def run_batch(
                     "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
                     "raw_output": "",
                 }
+                for key in OPTIONAL_METADATA_KEYS:
+                    if key in rec:
+                        trace[key] = rec[key]
             with write_lock:
                 append_jsonl(raw_output_path, trace)
                 if trace["ok"]:
@@ -350,6 +443,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help="OpenAI-compatible base URL")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Teacher B model identifier")
     parser.add_argument("--api-key", default=os.environ.get("OPENAI_API_KEY"), help="Optional bearer key")
+    parser.add_argument(
+        "--prompt-version",
+        choices=PROMPT_VERSIONS,
+        default="v1",
+        help="Prompt schema version ('v1' legacy or 'v4' Phase 4 mixed/modern prose)",
+    )
     parser.add_argument("--max-requests", type=int, default=25, help="Max requests to send in this run")
     parser.add_argument("--concurrency", type=int, default=8, help="Concurrent worker count")
     parser.add_argument("--dry-run", action="store_true", help="Explicitly force dry-run mode (default)")
@@ -371,6 +470,7 @@ def main(argv: list[str] | None = None) -> int:
         max_requests=args.max_requests,
         concurrency=args.concurrency,
         execute=execute,
+        prompt_version=args.prompt_version,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0

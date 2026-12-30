@@ -619,7 +619,7 @@ def test_unspaced_em_en_dash_breaks_and_hyphen_protection() -> None:
     assert any(b["char_idx"] == em2 + 1 for b in dp_long)
 
 
-def test_inline_list_marker_anti_orphan_and_dp_lead_bonus() -> None:
+def test_inline_list_marker_anti_orphan_without_transitional_bonus() -> None:
     text = (
         "Concretely, this careful approach could involve "
         "(1) generating fictional stories describing helpful assistants "
@@ -644,13 +644,12 @@ def test_inline_list_marker_anti_orphan_and_dp_lead_bonus() -> None:
     labels_trailing[idx_one] = 1
     assert decode_token_predictions_to_breaks(text, offsets, labels_trailing, "en") == []
 
-    # DP must forbid breaking right after (1) or (2), reward high-prob break before (1) in long mode,
-    # and NOT force a low-prob break right before (2).
+    # Thinned DP preserves anti-orphan protection after (1)/(2) and follows neural probability cleanly.
     probs: list[tuple[float, float, float]] = [(0.94, 0.04, 0.02) for _ in offsets]
-    probs[idx_involve] = (0.04, 0.90, 0.06)
+    probs[idx_involve] = (0.04, 0.26, 0.70)
     probs[idx_one] = (0.01, 0.97, 0.02)      # adversarial break right after (1) -> must be blocked
     probs[idx_assistants] = (0.12, 0.68, 0.20)
-    probs[idx_then] = (0.94, 0.04, 0.02)     # low prob before (2) -> must NOT get bonus
+    probs[idx_then] = (0.94, 0.04, 0.02)     # low prob before (2) -> must NOT split
     probs[idx_two] = (0.01, 0.97, 0.02)      # adversarial break right after (2) -> must be blocked
 
     for gran in ("short", "standard", "long"):
@@ -661,8 +660,8 @@ def test_inline_list_marker_anti_orphan_and_dp_lead_bonus() -> None:
         assert offsets[idx_then][1] not in break_positions
         assert validate_record(text, dp_breaks, "en").ok
 
-    dp_long = decode_probs_to_breaks_dp(text, offsets, probs, "en", "long")
-    assert offsets[idx_involve][1] in {b["char_idx"] for b in dp_long}
+    dp_standard = decode_probs_to_breaks_dp(text, offsets, probs, "en", "standard")
+    assert offsets[idx_involve][1] in {b["char_idx"] for b in dp_standard}
 
 
 def test_local_intra_word_integrity_and_cross_script_boundaries() -> None:
@@ -869,7 +868,7 @@ def test_abbrevs_initials_newline_boundary_and_quotes_symbols() -> None:
     assert validate_record(dash_close, breaks_dc, "en").ok
 
 
-def test_dp_em_en_dash_boundary_bonus_and_numeric_range_exclusion() -> None:
+def test_thinned_dp_dash_legality_without_bonus_and_numeric_range_protection() -> None:
     def _dash_aware_offsets(s: str) -> list[tuple[int, int]]:
         spans: list[tuple[int, int]] = []
         i = 0
@@ -889,7 +888,7 @@ def test_dp_em_en_dash_boundary_bonus_and_numeric_range_exclusion() -> None:
             i = j
         return spans
 
-    # 1) Post-dash boundary (agentic—|and, p_break=0.326) beats downstream narrative agency | to be (0.942).
+    # 1) Unspaced em-dash boundaries remain legal in DP and break cleanly when model probability is high.
     s_new = (
         "We consider \u201cagentic routers\u201d and \u201cnarrative agency\u201d to be "
         "ambiguously agentic\u2014and narrative agency to be ambiguously "
@@ -902,20 +901,17 @@ def test_dp_em_en_dash_boundary_bonus_and_numeric_range_exclusion() -> None:
     idx_em1 = next(i for i, (s, e) in enumerate(offsets_new) if s == em1 and e == em1 + 1)
     idx_em2 = next(i for i, (s, e) in enumerate(offsets_new) if s == em2 and e == em2 + 1)
     idx_agency1 = next(i for i, (s, e) in enumerate(offsets_new) if s_new[s:e] == "agency\u201d")
-    idx_agency2 = next(i for i, (s, e) in enumerate(offsets_new) if s_new[s:e] == "agency" and s > em1)
     probs_new[idx_agency1] = (0.020, 0.960, 0.020)
-    probs_new[idx_em1] = (0.674, 0.050, 0.276)      # p_break = 0.326 (L2-dominant em-dash)
-    probs_new[idx_agency2] = (0.058, 0.930, 0.012)  # p_break = 0.942 (L1-dominant downstream)
-    probs_new[idx_em2] = (0.244, 0.076, 0.680)      # p_break = 0.756
+    probs_new[idx_em1] = (0.100, 0.150, 0.750)
+    probs_new[idx_em2] = (0.120, 0.130, 0.750)
 
     dp_new = decode_probs_to_breaks_dp(s_new, offsets_new, probs_new, "en", "standard")
     pos_new = {b["char_idx"] for b in dp_new}
     assert em1 + 1 in pos_new
     assert em2 + 1 in pos_new
-    assert offsets_new[idx_agency2][1] not in pos_new
     assert validate_record(s_new, dp_new, "en").ok
 
-    # 2) Pre-dash boundary (emotions|—like, p_break=0.582) receives bonus and beats competing non-dash break.
+    # 2) Without the retired -0.50 transitional bonus, a stronger non-dash probability wins naturally.
     s_pre = (
         "They appear to express emotions\u2014like frustration when struggling with a "
         "task\u2014despite no explicit training."
@@ -927,17 +923,17 @@ def test_dp_em_en_dash_boundary_bonus_and_numeric_range_exclusion() -> None:
     idx_emotions = next(i for i, (s, e) in enumerate(offsets_pre) if s_pre[s:e] == "emotions")
     idx_frust = next(i for i, (s, e) in enumerate(offsets_pre) if s_pre[s:e] == "frustration")
     idx_em_pre2 = next(i for i, (s, e) in enumerate(offsets_pre) if s == em_pre2 and e == em_pre2 + 1)
-    probs_pre[idx_emotions] = (0.418, 0.500, 0.082)  # p_break = 0.582 right before em-dash
-    probs_pre[idx_frust] = (0.200, 0.750, 0.050)     # stronger non-dash competitor
+    probs_pre[idx_emotions] = (0.650, 0.300, 0.050)
+    probs_pre[idx_frust] = (0.100, 0.850, 0.050)
     probs_pre[idx_em_pre2] = (0.150, 0.700, 0.150)
 
     dp_pre = decode_probs_to_breaks_dp(s_pre, offsets_pre, probs_pre, "en", "standard")
     pos_pre = {b["char_idx"] for b in dp_pre}
-    assert em_pre1 in pos_pre
-    assert offsets_pre[idx_frust][1] not in pos_pre
+    assert offsets_pre[idx_frust][1] in pos_pre
+    assert em_pre1 not in pos_pre
     assert validate_record(s_pre, dp_pre, "en").ok
 
-    # 3) Numeric en-dash ranges (2020–2025, 10–20) must NOT receive the dash bonus.
+    # 3) Numeric en-dash ranges (2020–2025, 10–20) stay intact when non-dash boundary is preferred.
     for text_num, left_tok, right_tok, clean_tok in [
         (
             "The annual longitudinal study spanning 2020\u20132025 recorded steady growth across every region.",
@@ -959,9 +955,9 @@ def test_dp_em_en_dash_boundary_bonus_and_numeric_range_exclusion() -> None:
         idx_en = next(i for i, (s, e) in enumerate(offsets_num) if s == en_idx and e == en_idx + 1)
         idx_clean = next(i for i, (s, e) in enumerate(offsets_num) if text_num[s:e] == clean_tok)
         assert any(text_num[s:e] == right_tok for s, e in offsets_num)
-        probs_num[idx_left] = (0.65, 0.35, 0.00)   # p_break=0.35 pre-dash inside numeric range
-        probs_num[idx_en] = (0.65, 0.35, 0.00)     # p_break=0.35 post-dash inside numeric range
-        probs_num[idx_clean] = (0.45, 0.55, 0.00)  # non-dash break beats 0.35 only if no dash bonus
+        probs_num[idx_left] = (0.65, 0.35, 0.00)
+        probs_num[idx_en] = (0.65, 0.35, 0.00)
+        probs_num[idx_clean] = (0.45, 0.55, 0.00)
 
         dp_num = decode_probs_to_breaks_dp(text_num, offsets_num, probs_num, "en", "standard")
         pos_num = {b["char_idx"] for b in dp_num}

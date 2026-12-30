@@ -45,7 +45,6 @@ from .validator import (
 
 GRANULARITIES: frozenset[str] = frozenset({"short", "standard", "long"})
 _INLINE_LIST_MARKER_RE = re.compile(r"^\(\d{1,2}\)$")
-_LEADING_LIST_MARKER_RE = re.compile(r"^\(\d{1,2}\)(?:\s|$)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,8 +181,6 @@ class _DpCandidate:
     is_sentence_end: bool
     is_dangling_func: bool
     is_mid_katakana: bool = False
-    is_list_item_start: bool = False
-    is_dash_boundary: bool = False
 
 
 class WindowSpec(NamedTuple):
@@ -689,87 +686,51 @@ def _preceding_word(text: str, idx: int) -> str:
     return text[start:end]
 
 
-def _is_dash_boundary(text: str, idx: int) -> bool:
-    n = len(text)
-    next_pos = idx
-    while next_pos < n and text[next_pos].isspace():
-        next_pos += 1
-
-    if idx > 0 and text[idx - 1] in DASH_SEPARATORS:
-        prev_non_space = idx - 2
-        while prev_non_space >= 0 and text[prev_non_space].isspace():
-            prev_non_space -= 1
-        if (
-            prev_non_space >= 0
-            and text[prev_non_space].isdigit()
-            and next_pos < n
-            and text[next_pos].isdigit()
-        ):
-            return False
-        return True
-
-    if next_pos < n and text[next_pos] in DASH_SEPARATORS:
-        after_dash = next_pos + 1
-        while after_dash < n and text[after_dash].isspace():
-            after_dash += 1
-        if (
-            idx > 0
-            and text[idx - 1].isdigit()
-            and after_dash < n
-            and text[after_dash].isdigit()
-        ):
-            return False
-        return True
-
-    return False
-
-
 def _is_dp_sentence_end(text: str, idx: int) -> bool:
     if not _is_sentence_terminal(text, idx):
         return False
     return is_valid_local_boundary(text, idx)
 
 
-def _inspect_dp_candidate(text: str, idx: int, lang: str) -> tuple[bool, bool, bool]:
-    """Returns (is_legal, is_dangling_function_word, is_list_item_start)."""
+def _inspect_dp_candidate(text: str, idx: int, lang: str) -> tuple[bool, bool]:
+    """Returns (is_legal, is_dangling_function_word)."""
     text_len = len(text)
     if idx <= 0 or idx >= text_len:
-        return False, False, False
+        return False, False
 
     next_pos = idx
     while next_pos < text_len and text[next_pos].isspace():
         next_pos += 1
     if next_pos >= text_len:
-        return False, False, False
+        return False, False
 
     prev_word = _preceding_word(text, idx)
     if _INLINE_LIST_MARKER_RE.match(prev_word):
-        return False, False, False
-    is_list_item_start = bool(_LEADING_LIST_MARKER_RE.match(text[next_pos:]))
+        return False, False
 
     is_dangling_func = False
     if prev_word and text[idx - 1] not in CLAUSE_END_PUNCT:
         rule = _latin_rule_for(lang)
         last_word = _strip_edge_punct(prev_word).lower()
         if last_word in rule.dangling_articles:
-            return False, False, False
+            return False, False
         if last_word in rule.orphan_stopwords:
             is_dangling_func = True
 
     first_ch = text[next_pos]
     if first_ch == "を":
-        return False, False, False
+        return False, False
     if first_ch in JA_BOUND_PARTICLES:
         prev_char = text[idx - 1]
         if prev_char not in JA_CLAUSE_LEAD_BREAKS and prev_char not in JA_BOUND_PARTICLES:
-            return False, False, False
+            return False, False
 
     if lang != "ja" and first_ch in ZH_BOUND_PARTICLES and not _has_nearby_kana(text, next_pos):
         tail = text[next_pos : min(text_len, next_pos + 4)]
         if not tail.startswith(ZH_CONTENT_WORD_PREFIXES):
-            return False, False, False
+            return False, False
 
-    return True, is_dangling_func, is_list_item_start
+    return True, is_dangling_func
 
 
 def _is_legal_dp_chunk(
@@ -950,11 +911,6 @@ def _solve_segment_dp(
             cost += profile.dangling_func_penalty
         if cand.is_mid_katakana and p_break < 0.35:
             cost += 1.5
-        if cand.is_list_item_start and p_break >= 0.25:
-            cost -= 0.65
-        # Transitional Phase 3/v0.4 heuristic (slated for Phase 4 model absorption & retirement).
-        if cand.is_dash_boundary and p_break >= 0.20:
-            cost -= 0.50
         split_costs[idx_in_pos] = cost
 
     prune_len = profile.max_len * 2.5
@@ -1052,7 +1008,7 @@ def decode_probs_to_breaks_dp(
                 )
             )
             continue
-        is_legal, is_dangling_func, is_list_item_start = _inspect_dp_candidate(text, idx, lang)
+        is_legal, is_dangling_func = _inspect_dp_candidate(text, idx, lang)
         if not is_legal:
             continue
         is_mid_katakana = (
@@ -1067,8 +1023,6 @@ def decode_probs_to_breaks_dp(
                 is_sentence_end=False,
                 is_dangling_func=is_dangling_func,
                 is_mid_katakana=is_mid_katakana,
-                is_list_item_start=is_list_item_start,
-                is_dash_boundary=_is_dash_boundary(text, idx),
             )
         )
 

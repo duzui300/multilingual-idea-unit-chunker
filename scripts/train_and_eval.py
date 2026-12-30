@@ -13,248 +13,46 @@ from statistics import median
 import sys
 import time
 from typing import Any
-import unicodedata
 
-SUPPORTED_LANGS: tuple[str, ...] = ("en", "es", "fr", "ja", "ko", "de", "zh", "it", "pt")
-SPACED_LANGS: frozenset[str] = frozenset({"en", "es", "fr", "de", "it", "pt", "ko"})
+_SRC_DIR = Path(__file__).resolve().parent.parent / "src"
+if _SRC_DIR.is_dir() and str(_SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(_SRC_DIR))
+
+from chunker.inference import (  # noqa: E402
+    _trimmed_span,
+    align_char_breaks_to_tokens,
+    compute_windows,
+    decode_probs_to_breaks_dp as _core_decode_probs_to_breaks_dp,
+    decode_token_predictions_to_breaks as _core_decode_token_predictions_to_breaks,
+    stitch_window_labels,
+    stitch_window_probs,
+)
+from chunker.schema import (  # noqa: E402
+    SPACED_LANGS,
+    SUPPORTED_LANGS,
+    iter_chunks,
+    read_jsonl,
+)
+from chunker.server import detect_language  # noqa: E402
+from chunker.validator import (  # noqa: E402
+    _is_punct_only,
+    _is_stranded_opening_punct,
+    is_valid_local_boundary,
+    validate_bilingual_record,
+    validate_record,
+)
+
 ID2LABEL: dict[int, str] = {0: "O", 1: "B_L1", 2: "B_L2"}
 LABEL2ID: dict[str, int] = {"O": 0, "B_L1": 1, "B_L2": 2}
-
-CLOSING_PUNCT: frozenset[str] = frozenset(".,;:!?)]}»」』）。、，；：！？…》】〉〕”’")
-UNAMBIGUOUS_OPENING_PUNCT: frozenset[str] = frozenset("([{«「『（《¡¿【〈〔“")
-SENTENCE_END_PUNCT: frozenset[str] = frozenset(".!?。！？")
-TRAILING_CLOSERS: frozenset[str] = frozenset(")]}»」』）”’\"'")
-CLAUSE_END_PUNCT: frozenset[str] = frozenset(",.;:!?，。；：！？、")
-AMBIGUOUS_QUOTES: frozenset[str] = frozenset({"\"", "'"})
 
 DROPPABLE_COMMAS_SPACED: frozenset[str] = frozenset({","})
 DROPPABLE_COMMAS_UNSPACED: frozenset[str] = frozenset({"，", "、"})
 
-KNOWN_ABBREVS: frozenset[str] = frozenset(
-    {
-        "mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "sr.", "jr.",
-        "vs.", "etc.", "e.g.", "i.e.", "u.s.", "u.k.", "fig.", "no.",
-    }
-)
-JA_BOUND_PARTICLES: frozenset[str] = frozenset("はがをにでとのへもや")
-JA_CLAUSE_LEAD_BREAKS: frozenset[str] = frozenset("、。！？「『（")
-ZH_BOUND_PARTICLES: frozenset[str] = frozenset("的了着过得地")
-ZH_CONTENT_WORD_PREFIXES: tuple[str, ...] = (
-    "的确", "了解", "地球", "地区", "地方", "地域", "地面", "地下", "地理", "地位", "地址",
-    "地铁", "过程", "过去", "过度", "过滤", "过敏", "得到", "得以", "得出", "得分", "得知",
-)
-KO_BOUND_PARTICLES: frozenset[str] = frozenset(
-    {"은", "는", "이", "가", "을", "를", "에", "에서", "의", "와", "과", "도", "만", "로", "으로", "부터", "까지"}
-)
-LANG_ORPHAN_STOPWORDS: dict[str, frozenset[str]] = {
-    "en": frozenset({
-        "a", "an", "the", "of", "to", "in", "on", "at", "by", "for", "with", "from", "as",
-        "into", "onto", "upon", "and", "or", "but", "nor", "so", "yet", "that", "which",
-        "who", "whom", "whose", "although", "though", "because", "while", "whereas", "if",
-        "unless", "until", "since", "whether", "than",
-    }),
-    "es": frozenset({
-        "el", "la", "los", "las", "un", "una", "unos", "unas", "al", "del", "de", "en", "a",
-        "con", "por", "para", "sin", "sobre", "entre", "hacia", "hasta", "desde", "y", "e",
-        "o", "u", "pero", "sino", "que", "aunque", "porque", "mientras", "si", "como",
-    }),
-    "fr": frozenset({
-        "le", "la", "les", "un", "une", "des", "du", "au", "aux", "de", "d", "à", "en",
-        "dans", "sur", "sous", "par", "pour", "avec", "sans", "chez", "vers", "entre", "et",
-        "ou", "mais", "donc", "or", "ni", "car", "que", "qui", "dont", "quoique", "puisque",
-        "si", "comme",
-    }),
-    "de": frozenset({
-        "der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem", "einer",
-        "eines", "in", "im", "an", "am", "auf", "aus", "bei", "beim", "mit", "nach", "seit",
-        "von", "vom", "zu", "zum", "zur", "für", "über", "unter", "vor", "durch", "gegen",
-        "ohne", "um", "und", "oder", "aber", "denn", "sondern", "dass", "weil", "obwohl",
-        "während", "wenn", "als", "ob",
-    }),
-    "it": frozenset({
-        "il", "lo", "la", "i", "gli", "le", "un", "uno", "una", "del", "dello", "della",
-        "dei", "degli", "delle", "al", "allo", "alla", "ai", "agli", "alle", "dal", "dallo",
-        "dalla", "nel", "nello", "nella", "sul", "sullo", "sulla", "di", "a", "da", "in",
-        "con", "su", "per", "tra", "fra", "e", "ed", "o", "ma", "che", "cui", "sebbene",
-        "benché", "perché", "mentre", "se", "come",
-    }),
-    "pt": frozenset({
-        "o", "a", "os", "as", "um", "uma", "uns", "umas", "do", "da", "dos", "das", "no",
-        "na", "nos", "nas", "ao", "à", "aos", "às", "pelo", "pela", "de", "em", "por",
-        "para", "com", "sem", "sobre", "entre", "até", "desde", "e", "ou", "mas", "porém",
-        "que", "embora", "porque", "enquanto", "se", "como",
-    }),
-}
-LANG_DANGLING_ARTICLES: dict[str, frozenset[str]] = {
-    "en": frozenset({"a", "an", "the"}),
-    "es": frozenset({"el", "la", "los", "las", "un", "una", "del", "al"}),
-    "fr": frozenset({"le", "la", "les", "un", "une", "des", "du", "au", "aux"}),
-    "de": frozenset({"der", "die", "das", "den", "dem", "des", "ein", "eine", "einen", "einem", "einer", "eines"}),
-    "it": frozenset({"il", "lo", "la", "gli", "un", "uno", "una"}),
-    "pt": frozenset({"o", "a", "os", "as", "um", "uma", "do", "da", "no", "na"}),
-}
 
-
-def read_jsonl(path: str | Path) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
-    with Path(path).open("r", encoding="utf-8", newline="\n") as fh:
-        for line in fh:
-            stripped = line.strip()
-            if stripped:
-                records.append(json.loads(stripped))
-    return records
-
-
-def _trimmed_span(text: str, start: int, end: int) -> tuple[int, int]:
-    n = len(text)
-    ts = max(0, min(start, n))
-    te = max(ts, min(end, n))
-    while ts < te and text[ts].isspace():
-        ts += 1
-    while te > ts and text[te - 1].isspace():
-        te -= 1
-    return ts, te
-
-
-def _rewind_fused_opening_punct(text: str, ts: int, te: int) -> int:
-    """Rewind a token end that lands after fused opening punctuation back to internal closing punct."""
-    idx = te
-    if not _is_stranded_opening_punct(text, idx):
-        return idx
-    k = idx
-    while k > ts and (text[k - 1].isspace() or _is_stranded_opening_punct(text, k)):
-        k -= 1
-    if k > ts and (text[k - 1] in CLOSING_PUNCT or _is_closing_quote_at(text, k - 1)):
-        return k
-    return idx
-
-
-def align_char_breaks_to_tokens(
-    text: str,
-    offsets: Sequence[tuple[int, int]],
-    breaks: Sequence[dict[str, int]],
-    special_tokens_mask: Sequence[int] | None = None,
-    *,
-    straddle_policy: str = "label",
-) -> list[int]:
-    if straddle_policy not in ("label", "ignore"):
-        raise ValueError(f"unsupported straddle_policy: {straddle_policy!r}")
-
-    labels: list[int] = []
-    trimmed_tokens: list[tuple[int, int, int]] = []
-    for tok_idx, (s, e) in enumerate(offsets):
-        is_special = (s == 0 and e == 0) or (
-            special_tokens_mask is not None and bool(special_tokens_mask[tok_idx])
-        )
-        if is_special:
-            labels.append(-100)
-            continue
-        labels.append(0)
-        ts, te = _trimmed_span(text, s, e)
-        if ts < te:
-            trimmed_tokens.append((tok_idx, ts, te))
-
-    if not trimmed_tokens or not breaks:
-        return labels
-
-    text_len = len(text)
-    exact_levels: dict[int, int] = {}
-    straddle_levels: dict[int, int] = {}
-    for b in breaks:
-        c = min(int(b["char_idx"]), text_len)
-        level = int(b["level"])
-        while c > 0 and text[c - 1].isspace():
-            c -= 1
-        if c <= 0:
-            continue
-        exact_tok: int | None = None
-        straddle_tok: int | None = None
-        for tok_idx, ts, te in trimmed_tokens:
-            if te == c:
-                exact_tok = tok_idx
-            elif ts < c < te:
-                straddle_tok = tok_idx
-        if exact_tok is not None:
-            exact_levels[exact_tok] = max(exact_levels.get(exact_tok, 0), level)
-        elif straddle_tok is not None:
-            straddle_levels[straddle_tok] = max(straddle_levels.get(straddle_tok, 0), level)
-
-    if straddle_policy == "ignore":
-        # Mask straddle-only tokens without erasing valid exact supervision on collision tokens.
-        for tok_idx in straddle_levels:
-            if tok_idx not in exact_levels:
-                labels[tok_idx] = -100
-    else:
-        for tok_idx, level in straddle_levels.items():
-            labels[tok_idx] = max(labels[tok_idx], level)
-
-    for tok_idx, level in exact_levels.items():
-        labels[tok_idx] = max(labels[tok_idx], level)
-
-    return labels
-
-
-def compute_windows(
-    num_tokens: int,
-    window: int = 512,
-    stride: int = 256,
-    margin: int = 64,
-) -> list[tuple[int, int, int, int]]:
-    if num_tokens <= 0:
-        return []
-    if num_tokens <= window:
-        return [(0, num_tokens, 0, num_tokens)]
-    effective_margin = min(margin, max(0, (window - 1) // 2))
-    effective_stride = min(stride, max(1, window - 2 * effective_margin))
-
-    raw_windows: list[tuple[int, int]] = []
-    pos = 0
-    while True:
-        end = min(pos + window, num_tokens)
-        start = max(0, end - window)
-        if not raw_windows or raw_windows[-1] != (start, end):
-            raw_windows.append((start, end))
-        if end >= num_tokens:
-            break
-        pos += effective_stride
-
-    specs: list[tuple[int, int, int, int]] = []
-    n_win = len(raw_windows)
-    for i, (win_start, win_end) in enumerate(raw_windows):
-        trust_start = 0 if i == 0 else (win_start + raw_windows[i - 1][1]) // 2
-        trust_end = num_tokens if i == n_win - 1 else (raw_windows[i + 1][0] + win_end) // 2
-        specs.append((win_start, win_end, trust_start, trust_end))
-    return specs
-
-
-def _is_closing_quote_at(text: str, idx: int) -> bool:
-    n = len(text)
-    if idx >= n or text[idx] not in AMBIGUOUS_QUOTES:
-        return False
-    if idx == 0 or text[idx - 1].isspace():
-        return False
-    nxt = idx + 1
-    return nxt >= n or text[nxt].isspace() or text[nxt] in CLOSING_PUNCT or text[nxt] in AMBIGUOUS_QUOTES
-
-
-def _advance_past_closing_punct(text: str, idx: int) -> int:
-    n = len(text)
-    cur = idx
-    while cur < n:
-        if text[cur] in CLOSING_PUNCT or _is_closing_quote_at(text, cur):
-            cur += 1
-        else:
-            break
-    return cur
-
-
-def _is_stranded_opening_punct(text: str, idx: int) -> bool:
-    if idx <= 0:
-        return True
-    prev_char = text[idx - 1]
-    if prev_char in UNAMBIGUOUS_OPENING_PUNCT:
-        return True
-    return prev_char in AMBIGUOUS_QUOTES and (idx == 1 or text[idx - 2].isspace())
+def resolve_eval_lang(text: str, lang: str) -> str:
+    if lang == "auto":
+        return detect_language(text)
+    return lang
 
 
 def decode_token_predictions_to_breaks(
@@ -264,282 +62,52 @@ def decode_token_predictions_to_breaks(
     lang: str,
     special_tokens_mask: Sequence[int] | None = None,
 ) -> list[dict[str, int]]:
-    text_len = len(text)
-    if text_len == 0:
-        return []
-    is_spaced = lang in SPACED_LANGS
-    by_char_idx: dict[int, int] = {}
-
-    for tok_idx, ((s, e), label) in enumerate(zip(offsets, labels)):
-        if label not in (1, 2):
-            continue
-        is_special = (s == 0 and e == 0) or (
-            special_tokens_mask is not None and bool(special_tokens_mask[tok_idx])
-        )
-        if is_special:
-            continue
-        ts, te = _trimmed_span(text, s, e)
-        if ts >= te:
-            continue
-
-        idx = _rewind_fused_opening_punct(text, ts, te)
-        next_non_space = idx
-        while next_non_space < text_len and text[next_non_space].isspace():
-            next_non_space += 1
-
-        if idx < text_len and (text[idx] in CLOSING_PUNCT or _is_closing_quote_at(text, idx)):
-            idx = _advance_past_closing_punct(text, idx)
-        elif next_non_space < text_len and text[next_non_space] in CLOSING_PUNCT:
-            idx = _advance_past_closing_punct(text, next_non_space)
-
-        while idx > 0 and text[idx - 1].isspace():
-            idx -= 1
-        if idx <= 0 or idx >= text_len:
-            continue
-        if is_spaced and not text[idx].isspace():
-            continue
-        if _is_stranded_opening_punct(text, idx):
-            continue
-        if label > by_char_idx.get(idx, 0):
-            by_char_idx[idx] = int(label)
-
-    items = [
-        [idx, 2 if (by_char_idx[idx] == 1 and _is_sentence_terminal(text, idx)) else by_char_idx[idx]]
-        for idx in sorted(by_char_idx)
-    ]
-    return _apply_argmax_post_guards(text, items, lang)
+    return _core_decode_token_predictions_to_breaks(
+        text,
+        offsets,
+        labels,
+        resolve_eval_lang(text, lang),
+        special_tokens_mask=special_tokens_mask,
+    )
 
 
-def _apply_argmax_post_guards(
+def decode_probs_to_breaks_dp(
     text: str,
-    items: list[list[int]],
+    offsets: Sequence[tuple[int, int]],
+    probs: Sequence[tuple[float, float, float]],
     lang: str,
+    granularity: str = "standard",
+    *,
+    special_tokens_mask: Sequence[int] | None = None,
 ) -> list[dict[str, int]]:
-    text_len = len(text)
-    if not items or text_len == 0:
-        return []
-
-    orphans = LANG_ORPHAN_STOPWORDS.get(lang, frozenset())
-    articles = LANG_DANGLING_ARTICLES.get(lang, frozenset())
-    is_eu_spaced = lang in SPACED_LANGS and lang != "ko"
-
-    while items:
-        boundaries = [0, *(x[0] for x in items), text_len]
-        num_chunks = len(boundaries) - 1
-        drop_idx: int | None = None
-        prev_stripped = ""
-
-        for seg_i in range(num_chunks):
-            stripped = text[boundaries[seg_i] : boundaries[seg_i + 1]].strip()
-            is_final = seg_i == num_chunks - 1
-
-            if not stripped or _is_punct_only(stripped):
-                if seg_i == 0:
-                    drop_idx = 0
-                elif is_final:
-                    drop_idx = seg_i - 1
-                elif items[seg_i - 1][1] > items[seg_i][1]:
-                    drop_idx = seg_i
-                else:
-                    drop_idx = seg_i - 1
-                break
-
-            if is_eu_spaced:
-                words = stripped.split()
-                if len(words) == 1 and _strip_edge_punct(words[0]).lower() in orphans:
-                    if seg_i == 0:
-                        drop_idx = 0
-                    elif is_final:
-                        drop_idx = seg_i - 1
-                    elif items[seg_i][1] > items[seg_i - 1][1]:
-                        drop_idx = seg_i - 1
-                    else:
-                        drop_idx = seg_i
-                    break
-                if not is_final and stripped[-1] not in CLAUSE_END_PUNCT:
-                    if _strip_edge_punct(words[-1]).lower() in articles:
-                        drop_idx = seg_i
-                        break
-            elif lang == "ko":
-                words = stripped.split()
-                if len(words) == 1 and _strip_edge_punct(words[0]) in KO_BOUND_PARTICLES:
-                    drop_idx = seg_i - 1 if seg_i > 0 else 0
-                    break
-            elif lang == "ja" and seg_i > 0:
-                first_ch = stripped[0]
-                prev_last = prev_stripped[-1] if prev_stripped else ""
-                if (
-                    (len(stripped) == 1 and first_ch in JA_BOUND_PARTICLES)
-                    or first_ch == "を"
-                    or (
-                        first_ch in JA_BOUND_PARTICLES
-                        and prev_last not in JA_CLAUSE_LEAD_BREAKS
-                        and prev_last not in JA_BOUND_PARTICLES
-                    )
-                ):
-                    drop_idx = seg_i - 1
-                    break
-            elif lang == "zh" and seg_i > 0:
-                first_ch = stripped[0]
-                if (len(stripped) == 1 and first_ch in ZH_BOUND_PARTICLES) or (
-                    first_ch in ZH_BOUND_PARTICLES
-                    and not stripped.startswith(ZH_CONTENT_WORD_PREFIXES)
-                ):
-                    drop_idx = seg_i - 1
-                    break
-
-            prev_stripped = stripped
-
-        if drop_idx is None:
-            break
-        items.pop(drop_idx)
-
-    return [{"char_idx": idx, "level": lvl} for idx, lvl in items]
+    return _core_decode_probs_to_breaks_dp(
+        text,
+        offsets,
+        probs,
+        resolve_eval_lang(text, lang),
+        granularity,
+        special_tokens_mask=special_tokens_mask,
+    )
 
 
-def iter_chunks(text: str, breaks: Sequence[dict[str, int]]) -> list[tuple[int, int, str, int]]:
-    n = len(text)
-    if n == 0:
-        return []
-    ordered = sorted(((int(b["char_idx"]), int(b["level"])) for b in breaks), key=lambda x: x[0])
-    spans: list[tuple[int, int, str, int]] = []
-    seg_start = 0
-    for idx, level in ordered:
-        s, e = seg_start, idx
-        while s < e and text[s].isspace():
-            s += 1
-        while e > s and text[e - 1].isspace():
-            e -= 1
-        if s < e:
-            spans.append((s, e, text[s:e], level))
-        seg_start = idx
-    s, e = seg_start, n
-    while s < e and text[s].isspace():
-        s += 1
-    while e > s and text[e - 1].isspace():
-        e -= 1
-    if s < e:
-        spans.append((s, e, text[s:e], 0))
-    return spans
-
-
-def _strip_edge_punct(token: str) -> str:
-    start = 0
-    end = len(token)
-    while start < end and unicodedata.category(token[start]).startswith("P"):
-        start += 1
-    while end > start and unicodedata.category(token[end - 1]).startswith("P"):
-        end -= 1
-    return token[start:end]
-
-
-def _is_punct_only(text: str) -> bool:
-    has_non_space = False
-    for ch in text:
-        if ch.isspace():
-            continue
-        has_non_space = True
-        if not unicodedata.category(ch).startswith("P"):
-            return False
-    return has_non_space
-
-
-def _is_sentence_terminal(text: str, idx: int) -> bool:
-    k = idx - 1
-    while k >= 0 and text[k] in TRAILING_CLOSERS:
-        k -= 1
-    if k < 0 or text[k] not in SENTENCE_END_PUNCT:
-        return False
-    if text[k] == ".":
-        token_start = k
-        while token_start > 0 and not text[token_start - 1].isspace():
-            token_start -= 1
-        token = text[token_start : k + 1].lstrip("([{\"'«“").lower()
-        if token in KNOWN_ABBREVS:
-            return False
-    return True
+def _normalize_violation_code(raw_failure: str) -> str:
+    parts = raw_failure.split(":")
+    if len(parts) >= 2 and parts[0].startswith("P") and parts[0][1:].isdigit():
+        return parts[1]
+    return parts[0]
 
 
 def check_hard_violations(text: str, breaks: Sequence[dict[str, int]], lang: str) -> list[str]:
-    failures: list[str] = []
-    text_len = len(text)
-    parsed = [(int(b["char_idx"]), int(b["level"])) for b in breaks]
-
-    if not parsed:
-        if text_len >= 40 or (lang in SPACED_LANGS and len(text.split()) >= 10):
-            failures.append("ZERO_BREAKS_LONG_TEXT")
-
-    for idx, level in parsed:
-        if idx <= 0 or idx >= text_len:
-            failures.append("OUT_OF_BOUNDS")
-            continue
-        prev_char = text[idx - 1]
-        next_char = text[idx]
-        if prev_char.isspace():
-            failures.append("NON_CANONICAL_WHITESPACE")
-        next_ns = idx
-        while next_ns < text_len and text[next_ns].isspace():
-            next_ns += 1
-        if next_ns < text_len and text[next_ns] in CLOSING_PUNCT:
-            failures.append("DETACHED_CLOSING_PUNCT")
-        elif lang in SPACED_LANGS and not next_char.isspace():
-            failures.append("MID_WORD_SPLIT")
-        if prev_char in UNAMBIGUOUS_OPENING_PUNCT or (
-            prev_char == '"' and (idx == 1 or text[idx - 2].isspace())
-        ):
-            failures.append("STRANDED_OPENING_PUNCT")
-        if level == 1 and _is_sentence_terminal(text, idx):
-            failures.append("SENTENCE_END_LEVEL_1")
-
-    boundaries = [0, *(idx for idx, _ in parsed), text_len]
-    orphans = LANG_ORPHAN_STOPWORDS.get(lang, frozenset())
-    articles = LANG_DANGLING_ARTICLES.get(lang, frozenset())
-    prev_stripped = ""
-    num_chunks = len(boundaries) - 1
-    for seg_i in range(num_chunks):
-        stripped = text[boundaries[seg_i] : boundaries[seg_i + 1]].strip()
-        if not stripped:
-            failures.append("EMPTY_CHUNK")
-            prev_stripped = ""
-            continue
-        if _is_punct_only(stripped):
-            failures.append("PUNCT_ONLY_CHUNK")
-            prev_stripped = stripped
-            continue
-        is_final = seg_i == num_chunks - 1
-        if lang in SPACED_LANGS and lang != "ko":
-            words = stripped.split()
-            if len(words) == 1 and _strip_edge_punct(words[0]).lower() in orphans:
-                failures.append("ORPHAN_FUNCTION_WORD")
-            if not is_final and stripped[-1] not in CLAUSE_END_PUNCT:
-                if _strip_edge_punct(words[-1]).lower() in articles:
-                    failures.append("DANGLING_ARTICLE")
-        elif lang == "ko":
-            words = stripped.split()
-            if len(words) == 1 and _strip_edge_punct(words[0]) in KO_BOUND_PARTICLES:
-                failures.append("ORPHAN_BOUND_PARTICLE")
-        elif lang == "ja" and seg_i > 0:
-            first_ch = stripped[0]
-            if (len(stripped) == 1 and first_ch in JA_BOUND_PARTICLES) or first_ch == "を":
-                failures.append("ORPHAN_BOUND_PARTICLE")
-            elif first_ch in JA_BOUND_PARTICLES:
-                prev_last = prev_stripped[-1] if prev_stripped else ""
-                if prev_last not in JA_CLAUSE_LEAD_BREAKS and prev_last not in JA_BOUND_PARTICLES:
-                    failures.append("ORPHAN_BOUND_PARTICLE")
-        elif lang == "zh" and seg_i > 0:
-            first_ch = stripped[0]
-            if len(stripped) == 1 and first_ch in ZH_BOUND_PARTICLES:
-                failures.append("ORPHAN_BOUND_PARTICLE")
-            elif first_ch in ZH_BOUND_PARTICLES and not stripped.startswith(ZH_CONTENT_WORD_PREFIXES):
-                failures.append("ORPHAN_BOUND_PARTICLE")
-        prev_stripped = stripped
-
-    return failures
+    if "\n" in text:
+        res = validate_bilingual_record(text, breaks, detect_lang=detect_language)
+    else:
+        res = validate_record(text, breaks, resolve_eval_lang(text, lang))
+    return [_normalize_violation_code(code) for code in res.failures]
 
 
 def strip_all_non_numeric_commas(record: dict[str, Any]) -> tuple[dict[str, Any], int]:
     text = record["text"]
-    lang = record["lang"]
+    lang = resolve_eval_lang(text, record["lang"])
     targets = DROPPABLE_COMMAS_SPACED if lang in SPACED_LANGS else DROPPABLE_COMMAS_UNSPACED
     n = len(text)
     removed_set: set[int] = set()
@@ -638,11 +206,13 @@ def evaluate_predictions(
 
     overall = _empty_bucket()
     by_lang: dict[str, dict[str, Any]] = defaultdict(_empty_bucket)
+    by_slice: dict[str, dict[str, Any]] = defaultdict(_empty_bucket)
 
     for rec, pred_breaks in zip(records, pred_breaks_list):
         lang = rec["lang"]
         text = rec["text"]
         gold_breaks = rec["breaks"]
+        slice_name = rec.get("slice")
 
         g_u = {int(b["char_idx"]) for b in gold_breaks}
         p_u = {int(b["char_idx"]) for b in pred_breaks}
@@ -664,7 +234,11 @@ def evaluate_predictions(
         c_chars = [len(ct) for _, _, ct, _ in chunks]
         c_words = [len(ct.split()) for _, _, ct, _ in chunks]
 
-        for bucket in (overall, by_lang[lang]):
+        target_buckets = [overall, by_lang[lang]]
+        if isinstance(slice_name, str) and slice_name:
+            target_buckets.append(by_slice[slice_name])
+
+        for bucket in target_buckets:
             bucket["count"] += 1
             for key, (tp, fp, fn) in counts.items():
                 bucket[key][0] += tp
@@ -697,10 +271,13 @@ def evaluate_predictions(
             "chunk_len_words": _length_stats(bucket["chunk_words"]),
         }
 
-    return {
+    result: dict[str, Any] = {
         "overall": _finalize(overall),
         "per_lang": {lang: _finalize(by_lang[lang]) for lang in sorted(by_lang)},
     }
+    if by_slice:
+        result["per_slice"] = {s: _finalize(by_slice[s]) for s in sorted(by_slice)}
+    return result
 
 
 def decode_from_logits(
@@ -804,23 +381,31 @@ def _evaluate_dp_from_logits(
     records: Sequence[dict[str, Any]],
     logits_and_offsets: Sequence[tuple[Any, list[tuple[int, int]]]],
 ) -> dict[str, Any]:
-    import numpy as np
-
-    src_dir = Path(__file__).resolve().parents[1] / "src"
-    if src_dir.is_dir() and str(src_dir) not in sys.path:
-        sys.path.insert(0, str(src_dir))
-    from chunker.inference import decode_probs_to_breaks_dp
+    try:
+        import numpy as np
+    except ImportError:
+        np = None  # type: ignore[assignment]
 
     probs_per_rec: list[list[tuple[float, float, float]]] = []
     for _, (logits, offsets) in zip(records, logits_and_offsets):
         if len(offsets) == 0:
             probs_per_rec.append([])
             continue
-        arr = np.asarray(logits, dtype=np.float32)
-        shifted = arr - np.max(arr, axis=-1, keepdims=True)
-        exps = np.exp(shifted)
-        probs = exps / np.sum(exps, axis=-1, keepdims=True)
-        probs_per_rec.append([(float(r[0]), float(r[1]), float(r[2])) for r in probs.tolist()])
+        if np is not None:
+            arr = np.asarray(logits, dtype=np.float32)
+            shifted = arr - np.max(arr, axis=-1, keepdims=True)
+            exps = np.exp(shifted)
+            probs = exps / np.sum(exps, axis=-1, keepdims=True)
+            probs_per_rec.append([(float(r[0]), float(r[1]), float(r[2])) for r in probs.tolist()])
+        else:
+            rec_probs: list[tuple[float, float, float]] = []
+            for row in logits:
+                v0, v1, v2 = float(row[0]), float(row[1]), float(row[2])
+                m = max(v0, v1, v2)
+                e0, e1, e2 = math.exp(v0 - m), math.exp(v1 - m), math.exp(v2 - m)
+                s = e0 + e1 + e2
+                rec_probs.append((e0 / s, e1 / s, e2 / s))
+            probs_per_rec.append(rec_probs)
 
     results: dict[str, Any] = {}
     for gran in ("short", "standard", "long"):
@@ -1210,6 +795,8 @@ def _encode_eval_items(
     cls_id, sep_id, pad_id = _resolve_special_ids(tokenizer)
     special_overhead = (1 if cls_id is not None else 0) + (1 if sep_id is not None else 0)
     content_window = max(1, max_length - special_overhead)
+    effective_margin = min(margin, max(0, (content_window - 1) // 2))
+    effective_stride = min(stride, max(1, content_window - 2 * effective_margin))
 
     encoded: list[dict[str, Any]] = []
     for rec in records:
@@ -1221,7 +808,12 @@ def _encode_eval_items(
         )
         ids = [int(x) for x in enc["input_ids"]]
         offsets = [tuple(pair) for pair in enc["offset_mapping"]]
-        windows = compute_windows(len(ids), window=content_window, stride=stride, margin=margin)
+        windows = compute_windows(
+            len(ids),
+            window=content_window,
+            stride=effective_stride,
+            margin=effective_margin,
+        )
         encoded.append({"ids": ids, "offsets": offsets, "windows": windows})
     return encoded, cls_id, sep_id, pad_id
 
@@ -1716,6 +1308,26 @@ def _parse_class_weights(raw: str) -> list[float]:
     return weights
 
 
+def parse_extra_evals(raw_items: Sequence[str] | None) -> dict[str, str]:
+    parsed: dict[str, str] = {}
+    if not raw_items:
+        return parsed
+    for item in raw_items:
+        if "=" not in item:
+            raise ValueError(f"--extra-eval must be in NAME=PATH form, got: {item!r}")
+        name, path = item.split("=", 1)
+        name = name.strip()
+        path = path.strip()
+        if not name or not path:
+            raise ValueError(
+                f"--extra-eval must specify non-empty NAME and PATH, got: {item!r}"
+            )
+        if name in parsed:
+            raise ValueError(f"Duplicate --extra-eval name: {name!r}")
+        parsed[name] = path
+    return parsed
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Train, evaluate, calibrate, and optionally export/quantize multilingual idea-unit chunker."
@@ -1726,6 +1338,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--test", required=True, help="Path to test.jsonl.")
     parser.add_argument("--extra-test", default=None, help="Optional extra test.jsonl (e.g., v1 test set for apples-to-apples comparison).")
     parser.add_argument("--golden", default=None, help="Optional path to golden.jsonl (Tier 1 seeds).")
+    parser.add_argument(
+        "--extra-eval",
+        action="append",
+        default=[],
+        metavar="NAME=PATH",
+        help="Repeatable named evaluation split in NAME=PATH form (e.g., --extra-eval probe_v4=data/probe_v4_mixed.jsonl).",
+    )
     parser.add_argument("--init-from", default=None, help="Optional checkpoint path to initialize weights from while recording base --model.")
     parser.add_argument("--output-dir", required=True, help="Output directory for artifacts and reports.")
     parser.add_argument("--max-length", type=int, default=512)
@@ -1784,6 +1403,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     class_weights = _parse_class_weights(args.class_weights)
+    extra_eval_specs = parse_extra_evals(args.extra_eval)
     _validate_kd_args(args.kd_alpha, args.kd_temp)
 
     import torch
@@ -1810,6 +1430,9 @@ def main(argv: list[str] | None = None) -> int:
     test_records = read_jsonl(args.test)
     extra_test_records = read_jsonl(args.extra_test) if args.extra_test else []
     golden_records = read_jsonl(args.golden) if args.golden else []
+    extra_eval_records: dict[str, list[dict[str, Any]]] = {
+        name: read_jsonl(path) for name, path in extra_eval_specs.items()
+    }
 
     init_source = args.init_from or args.model
     try:
@@ -2116,6 +1739,36 @@ def main(argv: list[str] | None = None) -> int:
             golden_records, decode_from_logits(golden_records, golden_logits, tuned_biases)
         )
 
+    extra_eval_logits: dict[str, list[tuple[Any, list[tuple[int, int]]]]] = {}
+    extra_eval_results: dict[str, dict[str, Any]] = {}
+    for name, recs in extra_eval_records.items():
+        ev_logits, _ = predict_logits_pytorch(
+            best_model,
+            tokenizer,
+            recs,
+            device,
+            precision["amp_dtype"],
+            args.max_length,
+            args.eval_batch_size,
+        )
+        extra_eval_logits[name] = ev_logits
+        ev_raw = evaluate_predictions(recs, decode_from_logits(recs, ev_logits))
+        ev_tuned = evaluate_predictions(
+            recs, decode_from_logits(recs, ev_logits, tuned_biases)
+        )
+        extra_eval_results[name] = {
+            "path": extra_eval_specs[name],
+            "count": len(recs),
+            "raw": ev_raw,
+            "tuned": ev_tuned,
+        }
+        print(
+            f"Extra eval [{name}] (n={len(recs)}) | raw_macro_f1={ev_raw['overall']['macro_f1']:.4f} "
+            f"| tuned_macro_f1={ev_tuned['overall']['macro_f1']:.4f} "
+            f"| viol={ev_tuned['overall']['hard_violation_rate']:.4f}",
+            flush=True,
+        )
+
     dp_eval: dict[str, Any] | None = None
     if args.dp_eval:
         dp_eval = {"test": _evaluate_dp_from_logits(test_records, test_logits)}
@@ -2123,6 +1776,11 @@ def main(argv: list[str] | None = None) -> int:
             dp_eval["extra_test"] = _evaluate_dp_from_logits(extra_test_records, extra_test_logits)
         if golden_records and golden_logits is not None:
             dp_eval["golden"] = _evaluate_dp_from_logits(golden_records, golden_logits)
+        if extra_eval_records:
+            dp_eval["extra_evals"] = {
+                name: _evaluate_dp_from_logits(recs, extra_eval_logits[name])
+                for name, recs in extra_eval_records.items()
+            }
 
     # Counterfactual comma-stripped test evaluation.
     stripped_records: list[dict[str, Any]] = []
@@ -2225,6 +1883,19 @@ def main(argv: list[str] | None = None) -> int:
                 decode_from_logits(extra_test_records, int8_extra_logits, tuned_biases),
             )
 
+        extra_eval_onnx: dict[str, dict[str, Any]] = {}
+        for name, recs in extra_eval_records.items():
+            fp32_ev_logits = predict_logits_onnx(sess_fp32, tokenizer, recs, args.max_length)
+            int8_ev_logits = predict_logits_onnx(sess_int8, tokenizer, recs, args.max_length)
+            extra_eval_onnx[name] = {
+                "onnx_fp32": evaluate_predictions(
+                    recs, decode_from_logits(recs, fp32_ev_logits, tuned_biases)
+                ),
+                "onnx_int8": evaluate_predictions(
+                    recs, decode_from_logits(recs, int8_ev_logits, tuned_biases)
+                ),
+            }
+
         sample_texts = [r["text"] for r in test_records[:8]]
         bench_fp32 = _benchmark_onnx_cpu(fp32_path, tokenizer, sample_texts)
         bench_int8 = _benchmark_onnx_cpu(int8_path, tokenizer, sample_texts)
@@ -2241,6 +1912,7 @@ def main(argv: list[str] | None = None) -> int:
             "test_eval_onnx_int8": int8_test_eval,
             "extra_test_eval_onnx_fp32": fp32_extra_test_eval,
             "extra_test_eval_onnx_int8": int8_extra_test_eval,
+            "extra_evals_onnx": extra_eval_onnx or None,
             "macro_f1_comparison": {
                 "pytorch": pt_macro,
                 "onnx_fp32": fp32_macro,
@@ -2273,6 +1945,7 @@ def main(argv: list[str] | None = None) -> int:
             "test_path": args.test,
             "extra_test_path": args.extra_test,
             "golden_path": args.golden,
+            "extra_eval_paths": extra_eval_specs,
             "max_length": args.max_length,
             "epochs": args.epochs,
             "batch_size": args.batch_size,
@@ -2302,6 +1975,7 @@ def main(argv: list[str] | None = None) -> int:
             "test": len(test_records),
             "extra_test": len(extra_test_records),
             "golden": len(golden_records),
+            "extra_evals": {name: len(recs) for name, recs in extra_eval_records.items()},
         },
         "training": {
             "best_epoch": best_epoch,
@@ -2319,6 +1993,7 @@ def main(argv: list[str] | None = None) -> int:
         "extra_test_eval": extra_test_eval,
         "golden_eval_raw": golden_eval_raw,
         "golden_eval": golden_eval,
+        "extra_evals": extra_eval_results,
         "dp_eval": dp_eval,
         "counterfactual_comma_stripped_test": counterfactual_report,
         "onnx": onnx_report,

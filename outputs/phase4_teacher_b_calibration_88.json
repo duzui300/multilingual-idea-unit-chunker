@@ -1,0 +1,1702 @@
+{
+  "gold_path": "data\\probe_v4_mixed.jsonl",
+  "pred_path": "outputs\\teacher_b_probe_v4_88.jsonl",
+  "raw_path": "outputs\\teacher_b_probe_v4_88_raw.jsonl",
+  "total_items": 88,
+  "ok_count": 87,
+  "ok_raw_count": 87,
+  "pass_rate": 0.988636,
+  "avg_attempts": 1.1023,
+  "first_attempt_ok": 79,
+  "second_attempt_ok": 8,
+  "usage": {
+    "prompt_tokens": 130257,
+    "completion_tokens": 168557,
+    "total_tokens": 298814
+  },
+  "failed_items": [
+    {
+      "id": "p4_055",
+      "slice": "bilingual",
+      "lang_pair": "en+zh",
+      "attempts": 2,
+      "parse_error": "TEXT_ALTERED",
+      "validation_failures": []
+    }
+  ],
+  "metrics_all_88": {
+    "overall": {
+      "count": 88,
+      "ok_count": 87,
+      "pass_rate": 0.988636,
+      "level_1": {
+        "precision": 0.584699,
+        "recall": 0.788214,
+        "f1": 0.671373,
+        "tp": 428,
+        "fp": 304,
+        "fn": 115
+      },
+      "level_2": {
+        "precision": 0.825243,
+        "recall": 0.864407,
+        "f1": 0.844371,
+        "tp": 255,
+        "fp": 54,
+        "fn": 40
+      },
+      "macro_f1": 0.757872,
+      "unlabeled": {
+        "precision": 0.737752,
+        "recall": 0.916468,
+        "f1": 0.817456,
+        "tp": 768,
+        "fp": 273,
+        "fn": 70
+      },
+      "exact": {
+        "precision": 0.6561,
+        "recall": 0.815036,
+        "f1": 0.726982,
+        "tp": 683,
+        "fp": 358,
+        "fn": 155
+      },
+      "exact_match_rate": 0.0,
+      "hard_violation_rate": 0.011364,
+      "gold_l2_ratio": 0.352,
+      "pred_l2_ratio": 0.2968
+    },
+    "per_slice": {
+      "bilingual": {
+        "count": 12,
+        "ok_count": 11,
+        "pass_rate": 0.916667,
+        "level_1": {
+          "precision": 0.516779,
+          "recall": 0.827957,
+          "f1": 0.636364,
+          "tp": 77,
+          "fp": 72,
+          "fn": 16
+        },
+        "level_2": {
+          "precision": 0.963636,
+          "recall": 0.757143,
+          "f1": 0.848,
+          "tp": 53,
+          "fp": 2,
+          "fn": 17
+        },
+        "macro_f1": 0.742182,
+        "unlabeled": {
+          "precision": 0.70098,
+          "recall": 0.877301,
+          "f1": 0.779292,
+          "tp": 143,
+          "fp": 61,
+          "fn": 20
+        },
+        "exact": {
+          "precision": 0.637255,
+          "recall": 0.797546,
+          "f1": 0.708447,
+          "tp": 130,
+          "fp": 74,
+          "fn": 33
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.083333,
+        "gold_l2_ratio": 0.4294,
+        "pred_l2_ratio": 0.2696
+      },
+      "cross_script": {
+        "count": 36,
+        "ok_count": 36,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.539936,
+          "recall": 0.761261,
+          "f1": 0.631776,
+          "tp": 169,
+          "fp": 144,
+          "fn": 53
+        },
+        "level_2": {
+          "precision": 0.818182,
+          "recall": 0.907563,
+          "f1": 0.860558,
+          "tp": 108,
+          "fp": 24,
+          "fn": 11
+        },
+        "macro_f1": 0.746167,
+        "unlabeled": {
+          "precision": 0.696629,
+          "recall": 0.909091,
+          "f1": 0.788804,
+          "tp": 310,
+          "fp": 135,
+          "fn": 31
+        },
+        "exact": {
+          "precision": 0.622472,
+          "recall": 0.812317,
+          "f1": 0.704835,
+          "tp": 277,
+          "fp": 168,
+          "fn": 64
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.349,
+        "pred_l2_ratio": 0.2966
+      },
+      "modern_prose": {
+        "count": 24,
+        "ok_count": 24,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.649007,
+          "recall": 0.777778,
+          "f1": 0.707581,
+          "tp": 98,
+          "fp": 53,
+          "fn": 28
+        },
+        "level_2": {
+          "precision": 0.744186,
+          "recall": 0.941176,
+          "f1": 0.831169,
+          "tp": 64,
+          "fp": 22,
+          "fn": 4
+        },
+        "macro_f1": 0.769375,
+        "unlabeled": {
+          "precision": 0.78903,
+          "recall": 0.963918,
+          "f1": 0.867749,
+          "tp": 187,
+          "fp": 50,
+          "fn": 7
+        },
+        "exact": {
+          "precision": 0.683544,
+          "recall": 0.835052,
+          "f1": 0.75174,
+          "tp": 162,
+          "fp": 75,
+          "fn": 32
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.3505,
+        "pred_l2_ratio": 0.3629
+      },
+      "same_script": {
+        "count": 16,
+        "ok_count": 16,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.705882,
+          "recall": 0.823529,
+          "f1": 0.760181,
+          "tp": 84,
+          "fp": 35,
+          "fn": 18
+        },
+        "level_2": {
+          "precision": 0.833333,
+          "recall": 0.789474,
+          "f1": 0.810811,
+          "tp": 30,
+          "fp": 6,
+          "fn": 8
+        },
+        "macro_f1": 0.785496,
+        "unlabeled": {
+          "precision": 0.825806,
+          "recall": 0.914286,
+          "f1": 0.867797,
+          "tp": 128,
+          "fp": 27,
+          "fn": 12
+        },
+        "exact": {
+          "precision": 0.735484,
+          "recall": 0.814286,
+          "f1": 0.772881,
+          "tp": 114,
+          "fp": 41,
+          "fn": 26
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.2714,
+        "pred_l2_ratio": 0.2323
+      }
+    },
+    "per_lang_pair": {
+      "en": {
+        "count": 24,
+        "ok_count": 24,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.649007,
+          "recall": 0.777778,
+          "f1": 0.707581,
+          "tp": 98,
+          "fp": 53,
+          "fn": 28
+        },
+        "level_2": {
+          "precision": 0.744186,
+          "recall": 0.941176,
+          "f1": 0.831169,
+          "tp": 64,
+          "fp": 22,
+          "fn": 4
+        },
+        "macro_f1": 0.769375,
+        "unlabeled": {
+          "precision": 0.78903,
+          "recall": 0.963918,
+          "f1": 0.867749,
+          "tp": 187,
+          "fp": 50,
+          "fn": 7
+        },
+        "exact": {
+          "precision": 0.683544,
+          "recall": 0.835052,
+          "f1": 0.75174,
+          "tp": 162,
+          "fp": 75,
+          "fn": 32
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.3505,
+        "pred_l2_ratio": 0.3629
+      },
+      "en+ja": {
+        "count": 3,
+        "ok_count": 3,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.319149,
+          "recall": 0.9375,
+          "f1": 0.47619,
+          "tp": 15,
+          "fp": 32,
+          "fn": 1
+        },
+        "level_2": {
+          "precision": 1.0,
+          "recall": 0.764706,
+          "f1": 0.866667,
+          "tp": 13,
+          "fp": 0,
+          "fn": 4
+        },
+        "macro_f1": 0.671428,
+        "unlabeled": {
+          "precision": 0.533333,
+          "recall": 0.969697,
+          "f1": 0.688172,
+          "tp": 32,
+          "fp": 28,
+          "fn": 1
+        },
+        "exact": {
+          "precision": 0.466667,
+          "recall": 0.848485,
+          "f1": 0.602151,
+          "tp": 28,
+          "fp": 32,
+          "fn": 5
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.5152,
+        "pred_l2_ratio": 0.2167
+      },
+      "en+ko": {
+        "count": 3,
+        "ok_count": 3,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.44186,
+          "recall": 0.863636,
+          "f1": 0.584615,
+          "tp": 19,
+          "fp": 24,
+          "fn": 3
+        },
+        "level_2": {
+          "precision": 0.923077,
+          "recall": 0.8,
+          "f1": 0.857143,
+          "tp": 12,
+          "fp": 1,
+          "fn": 3
+        },
+        "macro_f1": 0.720879,
+        "unlabeled": {
+          "precision": 0.625,
+          "recall": 0.945946,
+          "f1": 0.752688,
+          "tp": 35,
+          "fp": 21,
+          "fn": 2
+        },
+        "exact": {
+          "precision": 0.553571,
+          "recall": 0.837838,
+          "f1": 0.666667,
+          "tp": 31,
+          "fp": 25,
+          "fn": 6
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.4054,
+        "pred_l2_ratio": 0.2321
+      },
+      "en+zh": {
+        "count": 6,
+        "ok_count": 5,
+        "pass_rate": 0.833333,
+        "level_1": {
+          "precision": 0.728814,
+          "recall": 0.781818,
+          "f1": 0.754386,
+          "tp": 43,
+          "fp": 16,
+          "fn": 12
+        },
+        "level_2": {
+          "precision": 0.965517,
+          "recall": 0.736842,
+          "f1": 0.835821,
+          "tp": 28,
+          "fp": 1,
+          "fn": 10
+        },
+        "macro_f1": 0.795103,
+        "unlabeled": {
+          "precision": 0.863636,
+          "recall": 0.817204,
+          "f1": 0.839779,
+          "tp": 76,
+          "fp": 12,
+          "fn": 17
+        },
+        "exact": {
+          "precision": 0.806818,
+          "recall": 0.763441,
+          "f1": 0.78453,
+          "tp": 71,
+          "fp": 17,
+          "fn": 22
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.166667,
+        "gold_l2_ratio": 0.4086,
+        "pred_l2_ratio": 0.3295
+      },
+      "es+en": {
+        "count": 8,
+        "ok_count": 8,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.75,
+          "recall": 0.795918,
+          "f1": 0.772277,
+          "tp": 39,
+          "fp": 13,
+          "fn": 10
+        },
+        "level_2": {
+          "precision": 0.761905,
+          "recall": 1.0,
+          "f1": 0.864865,
+          "tp": 16,
+          "fp": 5,
+          "fn": 0
+        },
+        "macro_f1": 0.818571,
+        "unlabeled": {
+          "precision": 0.821918,
+          "recall": 0.923077,
+          "f1": 0.869565,
+          "tp": 60,
+          "fp": 13,
+          "fn": 5
+        },
+        "exact": {
+          "precision": 0.753425,
+          "recall": 0.846154,
+          "f1": 0.797101,
+          "tp": 55,
+          "fp": 18,
+          "fn": 10
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.2462,
+        "pred_l2_ratio": 0.2877
+      },
+      "fr+en": {
+        "count": 8,
+        "ok_count": 8,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.671642,
+          "recall": 0.849057,
+          "f1": 0.75,
+          "tp": 45,
+          "fp": 22,
+          "fn": 8
+        },
+        "level_2": {
+          "precision": 0.933333,
+          "recall": 0.636364,
+          "f1": 0.756757,
+          "tp": 14,
+          "fp": 1,
+          "fn": 8
+        },
+        "macro_f1": 0.753378,
+        "unlabeled": {
+          "precision": 0.829268,
+          "recall": 0.906667,
+          "f1": 0.866242,
+          "tp": 68,
+          "fp": 14,
+          "fn": 7
+        },
+        "exact": {
+          "precision": 0.719512,
+          "recall": 0.786667,
+          "f1": 0.751592,
+          "tp": 59,
+          "fp": 23,
+          "fn": 16
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.2933,
+        "pred_l2_ratio": 0.1829
+      },
+      "ja+en": {
+        "count": 12,
+        "ok_count": 12,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.522059,
+          "recall": 0.898734,
+          "f1": 0.660465,
+          "tp": 71,
+          "fp": 65,
+          "fn": 8
+        },
+        "level_2": {
+          "precision": 0.96875,
+          "recall": 0.794872,
+          "f1": 0.873239,
+          "tp": 31,
+          "fp": 1,
+          "fn": 8
+        },
+        "macro_f1": 0.766852,
+        "unlabeled": {
+          "precision": 0.660714,
+          "recall": 0.940678,
+          "f1": 0.776224,
+          "tp": 111,
+          "fp": 57,
+          "fn": 7
+        },
+        "exact": {
+          "precision": 0.607143,
+          "recall": 0.864407,
+          "f1": 0.713287,
+          "tp": 102,
+          "fp": 66,
+          "fn": 16
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.3305,
+        "pred_l2_ratio": 0.1905
+      },
+      "ko+en": {
+        "count": 12,
+        "ok_count": 12,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.488889,
+          "recall": 0.709677,
+          "f1": 0.578947,
+          "tp": 44,
+          "fp": 46,
+          "fn": 18
+        },
+        "level_2": {
+          "precision": 0.87234,
+          "recall": 0.931818,
+          "f1": 0.901099,
+          "tp": 41,
+          "fp": 6,
+          "fn": 3
+        },
+        "macro_f1": 0.740023,
+        "unlabeled": {
+          "precision": 0.686131,
+          "recall": 0.886792,
+          "f1": 0.773663,
+          "tp": 94,
+          "fp": 43,
+          "fn": 12
+        },
+        "exact": {
+          "precision": 0.620438,
+          "recall": 0.801887,
+          "f1": 0.699588,
+          "tp": 85,
+          "fp": 52,
+          "fn": 21
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.4151,
+        "pred_l2_ratio": 0.3431
+      },
+      "zh+en": {
+        "count": 12,
+        "ok_count": 12,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.62069,
+          "recall": 0.666667,
+          "f1": 0.642857,
+          "tp": 54,
+          "fp": 33,
+          "fn": 27
+        },
+        "level_2": {
+          "precision": 0.679245,
+          "recall": 1.0,
+          "f1": 0.808989,
+          "tp": 36,
+          "fp": 17,
+          "fn": 0
+        },
+        "macro_f1": 0.725923,
+        "unlabeled": {
+          "precision": 0.75,
+          "recall": 0.897436,
+          "f1": 0.817121,
+          "tp": 105,
+          "fp": 35,
+          "fn": 12
+        },
+        "exact": {
+          "precision": 0.642857,
+          "recall": 0.769231,
+          "f1": 0.700389,
+          "tp": 90,
+          "fp": 50,
+          "fn": 27
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.3077,
+        "pred_l2_ratio": 0.3786
+      }
+    }
+  },
+  "metrics_ok_only": {
+    "overall": {
+      "count": 87,
+      "ok_count": 87,
+      "pass_rate": 1.0,
+      "level_1": {
+        "precision": 0.584699,
+        "recall": 0.798507,
+        "f1": 0.675079,
+        "tp": 428,
+        "fp": 304,
+        "fn": 108
+      },
+      "level_2": {
+        "precision": 0.825243,
+        "recall": 0.882353,
+        "f1": 0.852843,
+        "tp": 255,
+        "fp": 54,
+        "fn": 34
+      },
+      "macro_f1": 0.763961,
+      "unlabeled": {
+        "precision": 0.737752,
+        "recall": 0.930909,
+        "f1": 0.823151,
+        "tp": 768,
+        "fp": 273,
+        "fn": 57
+      },
+      "exact": {
+        "precision": 0.6561,
+        "recall": 0.827879,
+        "f1": 0.732047,
+        "tp": 683,
+        "fp": 358,
+        "fn": 142
+      },
+      "exact_match_rate": 0.0,
+      "hard_violation_rate": 0.0,
+      "gold_l2_ratio": 0.3503,
+      "pred_l2_ratio": 0.2968
+    },
+    "per_slice": {
+      "bilingual": {
+        "count": 11,
+        "ok_count": 11,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.516779,
+          "recall": 0.895349,
+          "f1": 0.655319,
+          "tp": 77,
+          "fp": 72,
+          "fn": 9
+        },
+        "level_2": {
+          "precision": 0.963636,
+          "recall": 0.828125,
+          "f1": 0.890756,
+          "tp": 53,
+          "fp": 2,
+          "fn": 11
+        },
+        "macro_f1": 0.773038,
+        "unlabeled": {
+          "precision": 0.70098,
+          "recall": 0.953333,
+          "f1": 0.80791,
+          "tp": 143,
+          "fp": 61,
+          "fn": 7
+        },
+        "exact": {
+          "precision": 0.637255,
+          "recall": 0.866667,
+          "f1": 0.734463,
+          "tp": 130,
+          "fp": 74,
+          "fn": 20
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.4267,
+        "pred_l2_ratio": 0.2696
+      },
+      "cross_script": {
+        "count": 36,
+        "ok_count": 36,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.539936,
+          "recall": 0.761261,
+          "f1": 0.631776,
+          "tp": 169,
+          "fp": 144,
+          "fn": 53
+        },
+        "level_2": {
+          "precision": 0.818182,
+          "recall": 0.907563,
+          "f1": 0.860558,
+          "tp": 108,
+          "fp": 24,
+          "fn": 11
+        },
+        "macro_f1": 0.746167,
+        "unlabeled": {
+          "precision": 0.696629,
+          "recall": 0.909091,
+          "f1": 0.788804,
+          "tp": 310,
+          "fp": 135,
+          "fn": 31
+        },
+        "exact": {
+          "precision": 0.622472,
+          "recall": 0.812317,
+          "f1": 0.704835,
+          "tp": 277,
+          "fp": 168,
+          "fn": 64
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.349,
+        "pred_l2_ratio": 0.2966
+      },
+      "modern_prose": {
+        "count": 24,
+        "ok_count": 24,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.649007,
+          "recall": 0.777778,
+          "f1": 0.707581,
+          "tp": 98,
+          "fp": 53,
+          "fn": 28
+        },
+        "level_2": {
+          "precision": 0.744186,
+          "recall": 0.941176,
+          "f1": 0.831169,
+          "tp": 64,
+          "fp": 22,
+          "fn": 4
+        },
+        "macro_f1": 0.769375,
+        "unlabeled": {
+          "precision": 0.78903,
+          "recall": 0.963918,
+          "f1": 0.867749,
+          "tp": 187,
+          "fp": 50,
+          "fn": 7
+        },
+        "exact": {
+          "precision": 0.683544,
+          "recall": 0.835052,
+          "f1": 0.75174,
+          "tp": 162,
+          "fp": 75,
+          "fn": 32
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.3505,
+        "pred_l2_ratio": 0.3629
+      },
+      "same_script": {
+        "count": 16,
+        "ok_count": 16,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.705882,
+          "recall": 0.823529,
+          "f1": 0.760181,
+          "tp": 84,
+          "fp": 35,
+          "fn": 18
+        },
+        "level_2": {
+          "precision": 0.833333,
+          "recall": 0.789474,
+          "f1": 0.810811,
+          "tp": 30,
+          "fp": 6,
+          "fn": 8
+        },
+        "macro_f1": 0.785496,
+        "unlabeled": {
+          "precision": 0.825806,
+          "recall": 0.914286,
+          "f1": 0.867797,
+          "tp": 128,
+          "fp": 27,
+          "fn": 12
+        },
+        "exact": {
+          "precision": 0.735484,
+          "recall": 0.814286,
+          "f1": 0.772881,
+          "tp": 114,
+          "fp": 41,
+          "fn": 26
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.2714,
+        "pred_l2_ratio": 0.2323
+      }
+    },
+    "per_lang_pair": {
+      "en": {
+        "count": 24,
+        "ok_count": 24,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.649007,
+          "recall": 0.777778,
+          "f1": 0.707581,
+          "tp": 98,
+          "fp": 53,
+          "fn": 28
+        },
+        "level_2": {
+          "precision": 0.744186,
+          "recall": 0.941176,
+          "f1": 0.831169,
+          "tp": 64,
+          "fp": 22,
+          "fn": 4
+        },
+        "macro_f1": 0.769375,
+        "unlabeled": {
+          "precision": 0.78903,
+          "recall": 0.963918,
+          "f1": 0.867749,
+          "tp": 187,
+          "fp": 50,
+          "fn": 7
+        },
+        "exact": {
+          "precision": 0.683544,
+          "recall": 0.835052,
+          "f1": 0.75174,
+          "tp": 162,
+          "fp": 75,
+          "fn": 32
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.3505,
+        "pred_l2_ratio": 0.3629
+      },
+      "en+ja": {
+        "count": 3,
+        "ok_count": 3,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.319149,
+          "recall": 0.9375,
+          "f1": 0.47619,
+          "tp": 15,
+          "fp": 32,
+          "fn": 1
+        },
+        "level_2": {
+          "precision": 1.0,
+          "recall": 0.764706,
+          "f1": 0.866667,
+          "tp": 13,
+          "fp": 0,
+          "fn": 4
+        },
+        "macro_f1": 0.671428,
+        "unlabeled": {
+          "precision": 0.533333,
+          "recall": 0.969697,
+          "f1": 0.688172,
+          "tp": 32,
+          "fp": 28,
+          "fn": 1
+        },
+        "exact": {
+          "precision": 0.466667,
+          "recall": 0.848485,
+          "f1": 0.602151,
+          "tp": 28,
+          "fp": 32,
+          "fn": 5
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.5152,
+        "pred_l2_ratio": 0.2167
+      },
+      "en+ko": {
+        "count": 3,
+        "ok_count": 3,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.44186,
+          "recall": 0.863636,
+          "f1": 0.584615,
+          "tp": 19,
+          "fp": 24,
+          "fn": 3
+        },
+        "level_2": {
+          "precision": 0.923077,
+          "recall": 0.8,
+          "f1": 0.857143,
+          "tp": 12,
+          "fp": 1,
+          "fn": 3
+        },
+        "macro_f1": 0.720879,
+        "unlabeled": {
+          "precision": 0.625,
+          "recall": 0.945946,
+          "f1": 0.752688,
+          "tp": 35,
+          "fp": 21,
+          "fn": 2
+        },
+        "exact": {
+          "precision": 0.553571,
+          "recall": 0.837838,
+          "f1": 0.666667,
+          "tp": 31,
+          "fp": 25,
+          "fn": 6
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.4054,
+        "pred_l2_ratio": 0.2321
+      },
+      "en+zh": {
+        "count": 5,
+        "ok_count": 5,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.728814,
+          "recall": 0.895833,
+          "f1": 0.803738,
+          "tp": 43,
+          "fp": 16,
+          "fn": 5
+        },
+        "level_2": {
+          "precision": 0.965517,
+          "recall": 0.875,
+          "f1": 0.918033,
+          "tp": 28,
+          "fp": 1,
+          "fn": 4
+        },
+        "macro_f1": 0.860885,
+        "unlabeled": {
+          "precision": 0.863636,
+          "recall": 0.95,
+          "f1": 0.904762,
+          "tp": 76,
+          "fp": 12,
+          "fn": 4
+        },
+        "exact": {
+          "precision": 0.806818,
+          "recall": 0.8875,
+          "f1": 0.845238,
+          "tp": 71,
+          "fp": 17,
+          "fn": 9
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.4,
+        "pred_l2_ratio": 0.3295
+      },
+      "es+en": {
+        "count": 8,
+        "ok_count": 8,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.75,
+          "recall": 0.795918,
+          "f1": 0.772277,
+          "tp": 39,
+          "fp": 13,
+          "fn": 10
+        },
+        "level_2": {
+          "precision": 0.761905,
+          "recall": 1.0,
+          "f1": 0.864865,
+          "tp": 16,
+          "fp": 5,
+          "fn": 0
+        },
+        "macro_f1": 0.818571,
+        "unlabeled": {
+          "precision": 0.821918,
+          "recall": 0.923077,
+          "f1": 0.869565,
+          "tp": 60,
+          "fp": 13,
+          "fn": 5
+        },
+        "exact": {
+          "precision": 0.753425,
+          "recall": 0.846154,
+          "f1": 0.797101,
+          "tp": 55,
+          "fp": 18,
+          "fn": 10
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.2462,
+        "pred_l2_ratio": 0.2877
+      },
+      "fr+en": {
+        "count": 8,
+        "ok_count": 8,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.671642,
+          "recall": 0.849057,
+          "f1": 0.75,
+          "tp": 45,
+          "fp": 22,
+          "fn": 8
+        },
+        "level_2": {
+          "precision": 0.933333,
+          "recall": 0.636364,
+          "f1": 0.756757,
+          "tp": 14,
+          "fp": 1,
+          "fn": 8
+        },
+        "macro_f1": 0.753378,
+        "unlabeled": {
+          "precision": 0.829268,
+          "recall": 0.906667,
+          "f1": 0.866242,
+          "tp": 68,
+          "fp": 14,
+          "fn": 7
+        },
+        "exact": {
+          "precision": 0.719512,
+          "recall": 0.786667,
+          "f1": 0.751592,
+          "tp": 59,
+          "fp": 23,
+          "fn": 16
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.2933,
+        "pred_l2_ratio": 0.1829
+      },
+      "ja+en": {
+        "count": 12,
+        "ok_count": 12,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.522059,
+          "recall": 0.898734,
+          "f1": 0.660465,
+          "tp": 71,
+          "fp": 65,
+          "fn": 8
+        },
+        "level_2": {
+          "precision": 0.96875,
+          "recall": 0.794872,
+          "f1": 0.873239,
+          "tp": 31,
+          "fp": 1,
+          "fn": 8
+        },
+        "macro_f1": 0.766852,
+        "unlabeled": {
+          "precision": 0.660714,
+          "recall": 0.940678,
+          "f1": 0.776224,
+          "tp": 111,
+          "fp": 57,
+          "fn": 7
+        },
+        "exact": {
+          "precision": 0.607143,
+          "recall": 0.864407,
+          "f1": 0.713287,
+          "tp": 102,
+          "fp": 66,
+          "fn": 16
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.3305,
+        "pred_l2_ratio": 0.1905
+      },
+      "ko+en": {
+        "count": 12,
+        "ok_count": 12,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.488889,
+          "recall": 0.709677,
+          "f1": 0.578947,
+          "tp": 44,
+          "fp": 46,
+          "fn": 18
+        },
+        "level_2": {
+          "precision": 0.87234,
+          "recall": 0.931818,
+          "f1": 0.901099,
+          "tp": 41,
+          "fp": 6,
+          "fn": 3
+        },
+        "macro_f1": 0.740023,
+        "unlabeled": {
+          "precision": 0.686131,
+          "recall": 0.886792,
+          "f1": 0.773663,
+          "tp": 94,
+          "fp": 43,
+          "fn": 12
+        },
+        "exact": {
+          "precision": 0.620438,
+          "recall": 0.801887,
+          "f1": 0.699588,
+          "tp": 85,
+          "fp": 52,
+          "fn": 21
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.4151,
+        "pred_l2_ratio": 0.3431
+      },
+      "zh+en": {
+        "count": 12,
+        "ok_count": 12,
+        "pass_rate": 1.0,
+        "level_1": {
+          "precision": 0.62069,
+          "recall": 0.666667,
+          "f1": 0.642857,
+          "tp": 54,
+          "fp": 33,
+          "fn": 27
+        },
+        "level_2": {
+          "precision": 0.679245,
+          "recall": 1.0,
+          "f1": 0.808989,
+          "tp": 36,
+          "fp": 17,
+          "fn": 0
+        },
+        "macro_f1": 0.725923,
+        "unlabeled": {
+          "precision": 0.75,
+          "recall": 0.897436,
+          "f1": 0.817121,
+          "tp": 105,
+          "fp": 35,
+          "fn": 12
+        },
+        "exact": {
+          "precision": 0.642857,
+          "recall": 0.769231,
+          "f1": 0.700389,
+          "tp": 90,
+          "fp": 50,
+          "fn": 27
+        },
+        "exact_match_rate": 0.0,
+        "hard_violation_rate": 0.0,
+        "gold_l2_ratio": 0.3077,
+        "pred_l2_ratio": 0.3786
+      }
+    }
+  },
+  "ssfpr": {
+    "overall": {
+      "n_switch_total": 507,
+      "n_switch_neg": 447,
+      "fp_at_switch": 26,
+      "ssfpr": 0.058166,
+      "n_switch_pos": 60,
+      "tp_at_switch": 52,
+      "script_switch_recall": 0.866667,
+      "fp_examples": [
+        {
+          "id": "p4_003",
+          "lang_pair": "zh+en",
+          "char_idx": 188,
+          "context": "自动做此操作。也可用命令git gc ¦ 来直接启动repack。packfi"
+        },
+        {
+          "id": "p4_007",
+          "lang_pair": "zh+en",
+          "char_idx": 21,
+          "context": "model 已经 overfit 了 ¦  training set 的话，我"
+        },
+        {
+          "id": "p4_011",
+          "lang_pair": "zh+en",
+          "char_idx": 18,
+          "context": "做 agent evaluation ¦  最怕的是 data leakage"
+        },
+        {
+          "id": "p4_011",
+          "lang_pair": "zh+en",
+          "char_idx": 36,
+          "context": " 最怕的是 data leakage ¦  或者 rubric 写得太模糊，导"
+        },
+        {
+          "id": "p4_011",
+          "lang_pair": "zh+en",
+          "char_idx": 67,
+          "context": "太模糊，导致每次跑出来的 score ¦  波动都很大。我们现在的做法是先锁定"
+        },
+        {
+          "id": "p4_012",
+          "lang_pair": "zh+en",
+          "char_idx": 95,
+          "context": "果某张日志表的 write load ¦  特别高，最好把历史记录按月份做 p"
+        },
+        {
+          "id": "p4_015",
+          "lang_pair": "ja+en",
+          "char_idx": 190,
+          "context": "de\" アドオン、または、プレーンな ¦ JavaScriptファイルのどちら"
+        },
+        {
+          "id": "p4_019",
+          "lang_pair": "ja+en",
+          "char_idx": 185,
+          "context": "ースがあるため、複数の seed で ¦  robustness を検証する設"
+        },
+        {
+          "id": "p4_020",
+          "lang_pair": "ja+en",
+          "char_idx": 15,
+          "context": "本番環境の gateway で ¦  rate limit を導入したと"
+        },
+        {
+          "id": "p4_020",
+          "lang_pair": "ja+en",
+          "char_idx": 48,
+          "context": "したところ、一部の client が ¦  short retry loop "
+        },
+        {
+          "id": "p4_020",
+          "lang_pair": "ja+en",
+          "char_idx": 156,
+          "context": "tributed tracing で ¦  bottleneck になっている"
+        },
+        {
+          "id": "p4_023",
+          "lang_pair": "ja+en",
+          "char_idx": 7,
+          "context": "リアルタイムの ¦  speech recognitio"
+        },
+        {
+          "id": "p4_023",
+          "lang_pair": "ja+en",
+          "char_idx": 43,
+          "context": "n では、audio chunk の ¦  frame length を短くし"
+        },
+        {
+          "id": "p4_023",
+          "lang_pair": "ja+en",
+          "char_idx": 79,
+          "context": "すぎると context が不足して ¦  word error rate が"
+        },
+        {
+          "id": "p4_023",
+          "lang_pair": "ja+en",
+          "char_idx": 180,
+          "context": "め、overlap window と ¦  endpoint detectio"
+        },
+        {
+          "id": "p4_024",
+          "lang_pair": "ja+en",
+          "char_idx": 72,
+          "context": "board navigation や ¦  screen reader の挙動"
+        },
+        {
+          "id": "p4_024",
+          "lang_pair": "ja+en",
+          "char_idx": 166,
+          "context": "flag を使って画面単位で段階的に ¦  rollout すると予期せぬ r"
+        },
+        {
+          "id": "p4_027",
+          "lang_pair": "ko+en",
+          "char_idx": 359,
+          "context": "r) 또한 실행 드라이버의 하나로 ¦  LXC를 사용할 수 있으며 이를"
+        },
+        {
+          "id": "p4_029",
+          "lang_pair": "ko+en",
+          "char_idx": 267,
+          "context": "라이선스 하에서, 그 이전 버전은 ¦  BSD 허가서 하에서 무료로 사"
+        },
+        {
+          "id": "p4_030",
+          "lang_pair": "ko+en",
+          "char_idx": 163,
+          "context": "다. 장기 지원 릴리스를 관리하는 ¦  LTS 그룹도 그러한 그룹 중 "
+        }
+      ]
+    },
+    "per_slice": {
+      "bilingual": {
+        "n_switch_total": 9,
+        "n_switch_neg": 9,
+        "fp_at_switch": 0,
+        "ssfpr": 0.0,
+        "n_switch_pos": 0,
+        "tp_at_switch": 0,
+        "script_switch_recall": null,
+        "fp_examples": []
+      },
+      "cross_script": {
+        "n_switch_total": 498,
+        "n_switch_neg": 438,
+        "fp_at_switch": 26,
+        "ssfpr": 0.059361,
+        "n_switch_pos": 60,
+        "tp_at_switch": 52,
+        "script_switch_recall": 0.866667,
+        "fp_examples": [
+          {
+            "id": "p4_003",
+            "lang_pair": "zh+en",
+            "char_idx": 188,
+            "context": "自动做此操作。也可用命令git gc ¦ 来直接启动repack。packfi"
+          },
+          {
+            "id": "p4_007",
+            "lang_pair": "zh+en",
+            "char_idx": 21,
+            "context": "model 已经 overfit 了 ¦  training set 的话，我"
+          },
+          {
+            "id": "p4_011",
+            "lang_pair": "zh+en",
+            "char_idx": 18,
+            "context": "做 agent evaluation ¦  最怕的是 data leakage"
+          },
+          {
+            "id": "p4_011",
+            "lang_pair": "zh+en",
+            "char_idx": 36,
+            "context": " 最怕的是 data leakage ¦  或者 rubric 写得太模糊，导"
+          },
+          {
+            "id": "p4_011",
+            "lang_pair": "zh+en",
+            "char_idx": 67,
+            "context": "太模糊，导致每次跑出来的 score ¦  波动都很大。我们现在的做法是先锁定"
+          },
+          {
+            "id": "p4_012",
+            "lang_pair": "zh+en",
+            "char_idx": 95,
+            "context": "果某张日志表的 write load ¦  特别高，最好把历史记录按月份做 p"
+          },
+          {
+            "id": "p4_015",
+            "lang_pair": "ja+en",
+            "char_idx": 190,
+            "context": "de\" アドオン、または、プレーンな ¦ JavaScriptファイルのどちら"
+          },
+          {
+            "id": "p4_019",
+            "lang_pair": "ja+en",
+            "char_idx": 185,
+            "context": "ースがあるため、複数の seed で ¦  robustness を検証する設"
+          },
+          {
+            "id": "p4_020",
+            "lang_pair": "ja+en",
+            "char_idx": 15,
+            "context": "本番環境の gateway で ¦  rate limit を導入したと"
+          },
+          {
+            "id": "p4_020",
+            "lang_pair": "ja+en",
+            "char_idx": 48,
+            "context": "したところ、一部の client が ¦  short retry loop "
+          },
+          {
+            "id": "p4_020",
+            "lang_pair": "ja+en",
+            "char_idx": 156,
+            "context": "tributed tracing で ¦  bottleneck になっている"
+          },
+          {
+            "id": "p4_023",
+            "lang_pair": "ja+en",
+            "char_idx": 7,
+            "context": "リアルタイムの ¦  speech recognitio"
+          },
+          {
+            "id": "p4_023",
+            "lang_pair": "ja+en",
+            "char_idx": 43,
+            "context": "n では、audio chunk の ¦  frame length を短くし"
+          },
+          {
+            "id": "p4_023",
+            "lang_pair": "ja+en",
+            "char_idx": 79,
+            "context": "すぎると context が不足して ¦  word error rate が"
+          },
+          {
+            "id": "p4_023",
+            "lang_pair": "ja+en",
+            "char_idx": 180,
+            "context": "め、overlap window と ¦  endpoint detectio"
+          },
+          {
+            "id": "p4_024",
+            "lang_pair": "ja+en",
+            "char_idx": 72,
+            "context": "board navigation や ¦  screen reader の挙動"
+          },
+          {
+            "id": "p4_024",
+            "lang_pair": "ja+en",
+            "char_idx": 166,
+            "context": "flag を使って画面単位で段階的に ¦  rollout すると予期せぬ r"
+          },
+          {
+            "id": "p4_027",
+            "lang_pair": "ko+en",
+            "char_idx": 359,
+            "context": "r) 또한 실행 드라이버의 하나로 ¦  LXC를 사용할 수 있으며 이를"
+          },
+          {
+            "id": "p4_029",
+            "lang_pair": "ko+en",
+            "char_idx": 267,
+            "context": "라이선스 하에서, 그 이전 버전은 ¦  BSD 허가서 하에서 무료로 사"
+          },
+          {
+            "id": "p4_030",
+            "lang_pair": "ko+en",
+            "char_idx": 163,
+            "context": "다. 장기 지원 릴리스를 관리하는 ¦  LTS 그룹도 그러한 그룹 중 "
+          }
+        ]
+      }
+    },
+    "per_lang_pair": {
+      "en+ko": {
+        "n_switch_total": 2,
+        "n_switch_neg": 2,
+        "fp_at_switch": 0,
+        "ssfpr": 0.0,
+        "n_switch_pos": 0,
+        "tp_at_switch": 0,
+        "script_switch_recall": null,
+        "fp_examples": []
+      },
+      "en+zh": {
+        "n_switch_total": 7,
+        "n_switch_neg": 7,
+        "fp_at_switch": 0,
+        "ssfpr": 0.0,
+        "n_switch_pos": 0,
+        "tp_at_switch": 0,
+        "script_switch_recall": null,
+        "fp_examples": []
+      },
+      "ja+en": {
+        "n_switch_total": 162,
+        "n_switch_neg": 137,
+        "fp_at_switch": 11,
+        "ssfpr": 0.080292,
+        "n_switch_pos": 25,
+        "tp_at_switch": 23,
+        "script_switch_recall": 0.92,
+        "fp_examples": [
+          {
+            "id": "p4_015",
+            "lang_pair": "ja+en",
+            "char_idx": 190,
+            "context": "de\" アドオン、または、プレーンな ¦ JavaScriptファイルのどちら"
+          },
+          {
+            "id": "p4_019",
+            "lang_pair": "ja+en",
+            "char_idx": 185,
+            "context": "ースがあるため、複数の seed で ¦  robustness を検証する設"
+          },
+          {
+            "id": "p4_020",
+            "lang_pair": "ja+en",
+            "char_idx": 15,
+            "context": "本番環境の gateway で ¦  rate limit を導入したと"
+          },
+          {
+            "id": "p4_020",
+            "lang_pair": "ja+en",
+            "char_idx": 48,
+            "context": "したところ、一部の client が ¦  short retry loop "
+          },
+          {
+            "id": "p4_020",
+            "lang_pair": "ja+en",
+            "char_idx": 156,
+            "context": "tributed tracing で ¦  bottleneck になっている"
+          },
+          {
+            "id": "p4_023",
+            "lang_pair": "ja+en",
+            "char_idx": 7,
+            "context": "リアルタイムの ¦  speech recognitio"
+          },
+          {
+            "id": "p4_023",
+            "lang_pair": "ja+en",
+            "char_idx": 43,
+            "context": "n では、audio chunk の ¦  frame length を短くし"
+          },
+          {
+            "id": "p4_023",
+            "lang_pair": "ja+en",
+            "char_idx": 79,
+            "context": "すぎると context が不足して ¦  word error rate が"
+          },
+          {
+            "id": "p4_023",
+            "lang_pair": "ja+en",
+            "char_idx": 180,
+            "context": "め、overlap window と ¦  endpoint detectio"
+          },
+          {
+            "id": "p4_024",
+            "lang_pair": "ja+en",
+            "char_idx": 72,
+            "context": "board navigation や ¦  screen reader の挙動"
+          },
+          {
+            "id": "p4_024",
+            "lang_pair": "ja+en",
+            "char_idx": 166,
+            "context": "flag を使って画面単位で段階的に ¦  rollout すると予期せぬ r"
+          }
+        ]
+      },
+      "ko+en": {
+        "n_switch_total": 181,
+        "n_switch_neg": 157,
+        "fp_at_switch": 9,
+        "ssfpr": 0.057325,
+        "n_switch_pos": 24,
+        "tp_at_switch": 21,
+        "script_switch_recall": 0.875,
+        "fp_examples": [
+          {
+            "id": "p4_027",
+            "lang_pair": "ko+en",
+            "char_idx": 359,
+            "context": "r) 또한 실행 드라이버의 하나로 ¦  LXC를 사용할 수 있으며 이를"
+          },
+          {
+            "id": "p4_029",
+            "lang_pair": "ko+en",
+            "char_idx": 267,
+            "context": "라이선스 하에서, 그 이전 버전은 ¦  BSD 허가서 하에서 무료로 사"
+          },
+          {
+            "id": "p4_030",
+            "lang_pair": "ko+en",
+            "char_idx": 163,
+            "context": "다. 장기 지원 릴리스를 관리하는 ¦  LTS 그룹도 그러한 그룹 중 "
+          },
+          {
+            "id": "p4_032",
+            "lang_pair": "ko+en",
+            "char_idx": 69,
+            "context": "요청마다 동일한 metadata를 ¦  database에서 다시 조회하"
+          },
+          {
+            "id": "p4_032",
+            "lang_pair": "ko+en",
+            "char_idx": 106,
+            "context": " 있었습니다. 자주 읽히는 항목을 ¦  Redis cache에 올리고 "
+          },
+          {
+            "id": "p4_033",
+            "lang_pair": "ko+en",
+            "char_idx": 137,
+            "context": " 그래서 ingestion 단계에 ¦  strict schema val"
+          },
+          {
+            "id": "p4_035",
+            "lang_pair": "ko+en",
+            "char_idx": 62,
+            "context": "라도, 실제 서비스 로그에서 뽑은 ¦  out-of-domain tes"
+          },
+          {
+            "id": "p4_035",
+            "lang_pair": "ko+en",
+            "char_idx": 122,
+            "context": "니다. 따라서 release 전에 ¦  data leakage 여부를 "
+          },
+          {
+            "id": "p4_036",
+            "lang_pair": "ko+en",
+            "char_idx": 173,
+            "context": "al pod autoscaler의 ¦  target CPU utiliz"
+          }
+        ]
+      },
+      "zh+en": {
+        "n_switch_total": 155,
+        "n_switch_neg": 144,
+        "fp_at_switch": 6,
+        "ssfpr": 0.041667,
+        "n_switch_pos": 11,
+        "tp_at_switch": 8,
+        "script_switch_recall": 0.727273,
+        "fp_examples": [
+          {
+            "id": "p4_003",
+            "lang_pair": "zh+en",
+            "char_idx": 188,
+            "context": "自动做此操作。也可用命令git gc ¦ 来直接启动repack。packfi"
+          },
+          {
+            "id": "p4_007",
+            "lang_pair": "zh+en",
+            "char_idx": 21,
+            "context": "model 已经 overfit 了 ¦  training set 的话，我"
+          },
+          {
+            "id": "p4_011",
+            "lang_pair": "zh+en",
+            "char_idx": 18,
+            "context": "做 agent evaluation ¦  最怕的是 data leakage"
+          },
+          {
+            "id": "p4_011",
+            "lang_pair": "zh+en",
+            "char_idx": 36,
+            "context": " 最怕的是 data leakage ¦  或者 rubric 写得太模糊，导"
+          },
+          {
+            "id": "p4_011",
+            "lang_pair": "zh+en",
+            "char_idx": 67,
+            "context": "太模糊，导致每次跑出来的 score ¦  波动都很大。我们现在的做法是先锁定"
+          },
+          {
+            "id": "p4_012",
+            "lang_pair": "zh+en",
+            "char_idx": 95,
+            "context": "果某张日志表的 write load ¦  特别高，最好把历史记录按月份做 p"
+          }
+        ]
+      }
+    }
+  }
+}

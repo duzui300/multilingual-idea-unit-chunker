@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 import math
 from statistics import median
@@ -66,6 +66,22 @@ KNOWN_ABBREVS: frozenset[str] = frozenset(
 
 JA_BOUND_PARTICLES: frozenset[str] = frozenset("はがをにでとのへもや")
 JA_CLAUSE_LEAD_BREAKS: frozenset[str] = frozenset("、。！？「『（")
+JA_CONTENT_WORD_PREFIXES: tuple[str, ...] = (
+    "はるか",
+    "はじめ",
+    "はじま",
+    "はや",
+    "はな",
+    "はたら",
+    "はっ",
+    "でき",
+    "とき",
+    "ところ",
+    "もっと",
+    "もし",
+    "やはり",
+    "やす",
+)
 ZH_BOUND_PARTICLES: frozenset[str] = frozenset("的了着过得地")
 ZH_CONTENT_WORD_PREFIXES: tuple[str, ...] = (
     "的确",
@@ -439,7 +455,16 @@ class ValidationResult:
     warnings: list[str] = field(default_factory=list)
 
 
-def parse_marked(original_text: str, marked_text: str) -> ParseResult:
+ALT_MARKER_L1: str = "⟪1⟫"
+ALT_MARKER_L2: str = "⟪2⟫"
+
+
+def parse_marked(
+    original_text: str,
+    marked_text: str,
+    *,
+    use_alt_delimiters: bool = False,
+) -> ParseResult:
     if not original_text:
         if marked_text == "":
             return ParseResult(ok=True, breaks=[])
@@ -462,23 +487,44 @@ def parse_marked(original_text: str, marked_text: str) -> ParseResult:
     raw_breaks: list[tuple[int, int]] = []
     i = 0
     n = len(s)
-    while i < n:
-        if s[i] == "|":
-            j = i
-            while j < n and s[j] == "|":
-                j += 1
-            run = j - i
-            if run >= 3:
+    if use_alt_delimiters:
+        len_l1 = len(ALT_MARKER_L1)
+        len_l2 = len(ALT_MARKER_L2)
+        orig_has_open = "⟪" in original_text
+        while i < n:
+            if s.startswith(ALT_MARKER_L1, i):
+                raw_breaks.append((len(buf), 1))
+                i += len_l1
+            elif s.startswith(ALT_MARKER_L2, i):
+                raw_breaks.append((len(buf), 2))
+                i += len_l2
+            elif s[i] == "⟪" and not orig_has_open:
                 return ParseResult(
                     ok=False,
-                    error="TRIPLE_PIPE",
-                    detail=f"found {run} consecutive pipes at index {i}",
+                    error="INVALID_ALT_MARKER",
+                    detail=f"unexpected alternate delimiter fragment at index {i}",
                 )
-            raw_breaks.append((len(buf), 2 if run == 2 else 1))
-            i = j
-        else:
-            buf.append(s[i])
-            i += 1
+            else:
+                buf.append(s[i])
+                i += 1
+    else:
+        while i < n:
+            if s[i] == "|":
+                j = i
+                while j < n and s[j] == "|":
+                    j += 1
+                run = j - i
+                if run >= 3:
+                    return ParseResult(
+                        ok=False,
+                        error="TRIPLE_PIPE",
+                        detail=f"found {run} consecutive pipes at index {i}",
+                    )
+                raw_breaks.append((len(buf), 2 if run == 2 else 1))
+                i = j
+            else:
+                buf.append(s[i])
+                i += 1
 
     reconstructed = "".join(buf)
     if reconstructed != original_text:
@@ -857,7 +903,7 @@ def validate_record(
                 failures.append(f"ORPHAN_BOUND_PARTICLE:{seg_i}:{first_ch}")
             elif first_ch == "を":
                 failures.append(f"ORPHAN_BOUND_PARTICLE:{seg_i}:{first_ch}")
-            elif first_ch in JA_BOUND_PARTICLES:
+            elif first_ch in JA_BOUND_PARTICLES and not stripped.startswith(JA_CONTENT_WORD_PREFIXES):
                 prev_last = prev_stripped[-1] if prev_stripped else ""
                 if prev_last not in JA_CLAUSE_LEAD_BREAKS and prev_last not in JA_BOUND_PARTICLES:
                     failures.append(f"ORPHAN_BOUND_PARTICLE:{seg_i}:{first_ch}")
@@ -869,6 +915,114 @@ def validate_record(
                 failures.append(f"ORPHAN_BOUND_PARTICLE:{seg_i}:{first_ch}")
 
         prev_stripped = stripped
+
+    return ValidationResult(ok=len(failures) == 0, failures=failures, warnings=warnings)
+
+
+def _fallback_script_lang(text: str) -> str:
+    hangul = sum(1 for ch in text if is_hangul_char(ch))
+    kana = sum(1 for ch in text if is_kana_char(ch))
+    cjk = sum(1 for ch in text if is_cjk_or_kana_char(ch))
+    if hangul >= 4:
+        return "ko"
+    if kana >= 2:
+        return "ja"
+    if cjk >= 4:
+        return "zh"
+    return "en"
+
+
+def validate_bilingual_record(
+    text: str,
+    breaks: Sequence[Break | dict[str, Any]],
+    *,
+    detect_lang: Callable[[str], str] | None = None,
+) -> ValidationResult:
+    """Validate a multi-line bilingual block per paragraph plus level-2 newline boundaries."""
+    detector = detect_lang or _fallback_script_lang
+    if "\n" not in text:
+        lang = detector(text)
+        if lang not in SUPPORTED_LANGS:
+            lang = "en"
+        return validate_record(text, breaks, lang)
+
+    failures: list[str] = []
+    warnings: list[str] = []
+    text_len = len(text)
+
+    parsed_breaks: list[tuple[int, int]] = []
+    prev_idx = -1
+    for pos, raw_b in enumerate(breaks):
+        idx, level = _extract_break_pair(raw_b)
+        if isinstance(idx, bool) or not isinstance(idx, int) or idx <= 0 or idx >= text_len:
+            failures.append(f"OUT_OF_BOUNDS:{pos}:{idx}")
+            continue
+        if idx <= prev_idx:
+            failures.append(f"INVALID_BREAK_ORDER:{pos}:{idx}")
+        prev_idx = idx
+        if isinstance(level, bool) or level not in (1, 2):
+            failures.append(f"INVALID_LEVEL:{pos}:{level}")
+            continue
+        parsed_breaks.append((idx, level))
+
+    if failures:
+        return ValidationResult(ok=False, failures=failures, warnings=warnings)
+
+    para_spans: list[tuple[int, int]] = []
+    cursor = 0
+    for line in text.splitlines(keepends=True):
+        line_start = cursor
+        line_end = cursor + len(line)
+        cursor = line_end
+        s = line_start
+        e = line_end
+        while s < e and text[s].isspace():
+            s += 1
+        while e > s and text[e - 1].isspace():
+            e -= 1
+        if s < e:
+            para_spans.append((s, e))
+
+    if len(para_spans) <= 1:
+        lang = detector(text)
+        if lang not in SUPPORTED_LANGS:
+            lang = "en"
+        return validate_record(text, breaks, lang)
+
+    break_map = {idx: level for idx, level in parsed_breaks}
+    para_boundary_indices: set[int] = set()
+    for p_i in range(len(para_spans) - 1):
+        _, p_end = para_spans[p_i]
+        next_start, _ = para_spans[p_i + 1]
+        para_boundary_indices.add(p_end)
+        lvl = break_map.get(p_end)
+        if lvl is None:
+            failures.append(f"MISSING_PARAGRAPH_BREAK:{p_end}")
+        elif lvl != 2:
+            failures.append(f"PARAGRAPH_BREAK_LEVEL_1:{p_end}")
+        for idx, _ in parsed_breaks:
+            if p_end < idx < next_start:
+                failures.append(f"NON_CANONICAL_WHITESPACE:{idx}")
+
+    for idx, _ in parsed_breaks:
+        if idx < para_spans[0][0] or idx > para_spans[-1][1]:
+            failures.append(f"NON_CANONICAL_WHITESPACE:{idx}")
+
+    for p_i, (p_start, p_end) in enumerate(para_spans):
+        p_text = text[p_start:p_end]
+        p_lang = detector(p_text)
+        if p_lang not in SUPPORTED_LANGS:
+            p_lang = _fallback_script_lang(p_text)
+        local_breaks = [
+            {"char_idx": idx - p_start, "level": level}
+            for idx, level in parsed_breaks
+            if p_start < idx < p_end
+        ]
+        sub_res = validate_record(p_text, local_breaks, p_lang)
+        for fail in sub_res.failures:
+            failures.append(f"P{p_i}:{fail}")
+        for warn in sub_res.warnings:
+            warnings.append(f"P{p_i}:{warn}")
 
     return ValidationResult(ok=len(failures) == 0, failures=failures, warnings=warnings)
 

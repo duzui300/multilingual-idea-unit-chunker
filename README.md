@@ -1,8 +1,8 @@
 # Multilingual Idea-Unit Chunker
 
-Lightweight 9-language reading idea-unit chunker (`en`, `es`, `fr`, `ja`, `ko`, `de`, `zh`, `it`, `pt`) with a local ONNX Runtime HTTP server built to power the **[Chunk Reader](https://github.com/duzui300/chunk-reader)** Manifest V3 browser extension. The model predicts 3-level token boundaries (`0` no break, `1` secondary idea unit, `2` major clause or sentence boundary) over full paragraphs, decodes 3 reading granularities (`S`, `M`, `L`) via neural-probability 1D dynamic programming, and emits exact UTF-16 highlight offsets for the CSS Custom Highlight API. Unlike RAG document chunkers that split text into fixed-token windows for retrieval, this model segments prose into short semantic reading units that follow natural eye movement.
+Lightweight 9-language reading idea-unit chunker (`en`, `es`, `fr`, `ja`, `ko`, `de`, `zh`, `it`, `pt`) with a local ONNX Runtime HTTP server built to power the **[Chunk Reader](https://github.com/duzui300/chunk-reader)** Manifest V3 browser extension. The model handles both monolingual prose and real-world mixed-script or code-switched text (excluding source code, dense data tables, and standalone mathematical notation). It predicts 3-level token boundaries (`0` no break, `1` secondary idea unit, `2` major clause or sentence boundary) over full paragraphs, decodes 3 reading granularities (`S`, `M`, `L`) via neural-probability 1D dynamic programming, and emits exact UTF-16 highlight offsets for the CSS Custom Highlight API. Unlike RAG document chunkers that split text into fixed-token windows for retrieval, this model segments prose into short semantic reading units that follow natural eye movement.
 
-The default Phase 3 (v3) serving artifact is `MiniLM v3 KD Pruned 45k` INT8 (`outputs/minilm_v3_pruned45k`), hosted with the full `v1` to `v3` checkpoint archive on **[Hugging Face (`duzui9039/multilingual-idea-unit-chunker`)](https://huggingface.co/duzui9039/multilingual-idea-unit-chunker)**. This `39.37 MB` total bundle (`37.62 MB` ONNX INT8 plus `1.75 MB` `tokenizer.json`) achieves `0.00%` hard structural violations across `1,009` held-out test records (`0.8578` v1 test, `0.8374` v2 test, `0.8295` v3 test under live BS=1 `OnnxChunker`, and `0.8405` v2 / `0.8299` v3 under batched ORT evaluation), `35.23 ms` laptop CPU P50 latency at 256 tokens, and `228.05 MB` peak RSS.
+The default Phase 4 (v4) serving artifact is `MiniLM v4 KD Pruned 45k` INT8 (`v4/minilm_v4_pruned45k`), hosted with the full `v1` to `v4` checkpoint archive on **[Hugging Face (`duzui9039/multilingual-idea-unit-chunker`)](https://huggingface.co/duzui9039/multilingual-idea-unit-chunker)**. This `39.37 MiB` total browser bundle (`37.62 MiB` / `39,449,300` bytes `model_int8.onnx` plus `1.74 MiB` `tokenizer.json` and `inference_config.json`) achieves `0.00%` hard structural violations across all 6 held-out benchmarks (`test_v1`, `test_v2`, `test_v3`, `golden`, `test_v4`, and the blind 88-item `probe_v4`), gains `+9.03` Macro-F1 points on `test_v4` (`0.7333` to `0.8236`) and `+8.62` Macro-F1 points on blind `probe_v4` (`0.6828` to `0.7690`, and `0.7863` under thinned `dp:standard`), cuts raw script-switch false positives (`SSFPR`) by nearly 40% (`16.11%` to `9.84%`), and runs in `37.4 ms` Python CPU P50 at 256 tokens (`451.4 ms` warm WASM load and `26.6 ms` warm WASM paragraph inference in Chrome/Edge).
 
 ## Live examples
 
@@ -24,55 +24,83 @@ The examples below come directly from `outputs/minilm_v3_pruned45k/local_bench.j
 
 ## Benchmark summary
 
-Phase 3 (v3) doubled training to `13,266` records by adding `6,300` fresh 100% non-Wikipedia paragraphs across five registers (`Wikisource`, `Wikibooks`, `Wikinews`, `Wikivoyage`, `Wikiversity`), added deterministic argmax post-guards and CJK punctuation rewind, and distilled a 278M `XLM-R-base` teacher into the 118M `MiniLM` student. Read the flagship research report and phase-by-phase evaluations:
+Phase 4 (v4) expanded training to `16,265` records across `4,235` distinct canonical documents by adding `2,968 / 2,996` (`99.07%` pass rate) authentic zero-leakage mixed-script, same-script, bilingual, and modern-prose paragraphs (`zh+en`, `ja+en`, `ko+en`, `es+en`, `fr+en`, `bilingual`, and `modern_prose`), distilled a 278M `FacebookAI/xlm-roberta-base` v4 teacher into `Multilingual-MiniLM-L12-H384`, re-pruned the 9-language vocabulary to `45,000` tokens, and retired both transitional DP bonuses (`-0.50` em/en-dash bonus and `-0.65` `(1)`/`(2)` inline-list bonus). Read the flagship research report and phase-by-phase evaluations:
 
-- **[docs/research-journey-and-report.md](docs/research-journey-and-report.md)** is the complete end-to-end engineering and research report covering all three phases, every major failure discovered (browser UX, ModernBERT INT8 collapse, CJK punctuation straddling, weighted gradient accumulation, and INT8 inversion), and how each issue was solved.
+- **[docs/research-journey-and-report.md](docs/research-journey-and-report.md)** is the complete end-to-end engineering and research report covering all four phases, every major failure discovered (browser UX, ModernBERT INT8 collapse, CJK punctuation straddling, weighted gradient accumulation, INT8 inversion, and mixed-script decoder thinning), and how each issue was solved.
+- [docs/phase4-mixed-text-plan.md](docs/phase4-mixed-text-plan.md) documents the Phase 4 mixed-text and modern-prose architecture, retired-rule checklist, and final verified metrics.
 - [docs/v3-evaluation-report.md](docs/v3-evaluation-report.md) documents Phase 3 five-register scaling, the hill-climbing ladder, `XLM-R-base` knowledge distillation, 45k INT8 comparison, and `0.00%` violation verification.
 - [docs/v2-evaluation-report.md](docs/v2-evaluation-report.md) documents Phase 2 multi-domain expansion, 45k vocabulary pruning, the `mmBERT-small` quantization study, and 3-tier neural DP design.
 - [docs/v1-evaluation-report.md](docs/v1-evaluation-report.md) documents the Phase 1 Wikipedia baseline and initial dual-teacher audit.
 
-| Metric | MiniLM v3 KD Pruned 45k (INT8) | mmBERT-small v3 (FP16) | MiniLM v2 Pruned 45k (INT8) | MiniLM v1 (INT8 baseline) |
-| :--- | ---: | ---: | ---: | ---: |
-| Recommended target | **CPU and browser** | **GPU and WebGPU** | Legacy v2 CPU | Legacy v1 CPU |
-| ONNX weight size (MB) | **37.62** (`39.37` total) | 269.18 | 37.62 (`39.37` total) | 112.63 |
-| 5-register `test_v3` Macro-F1 (`n=481`) | 0.8299 (`0.8295` BS=1) | **0.8408** | Not eval | Not eval |
-| Multi-domain `test_v2` Macro-F1 (`n=395`) | 0.8405 (`0.8374` BS=1) | **0.8599** | 0.8344 | Not eval |
-| v1 `test.jsonl` Macro-F1 (`n=113`) | **0.8578** (`+0.0346` vs v1) | Not eval | 0.8402 | 0.8232 |
-| Tier 1 `golden` Macro-F1 (`n=20`) | 0.7968 (`0.8031` BS=1) | **0.8257** | 0.8140 | 0.8191 (PyTorch) |
-| Held-out hard violation rate | **0.00%** (`1,009` records) | **0.00%** (`896` records) | 3.54% (`test_v2`) | 3.54% (`test_v1`) |
-| Comma-stripped Macro-F1 delta (PyTorch) | -0.0542 (`1,954` commas) | **-0.0506** (`1,954` commas) | -0.0556 (`1,350` commas) | -0.1175 (`584` commas) |
-| Vocabulary `<unk>` rate (`test_v3`) | **0.0087%** (`45,000` vocab) | 0.0000% (unpruned) | 0.0206% (`test_v2`) | 0.0000% (`250,002` vocab) |
-| Long-doc seam Macro-F1 (`>700` tok) | **0.8247** (`58` docs, `0.00%` viol) | Not eval | 0.8255 (`42` docs, `9.52%` viol) | Not eval |
-| Local laptop CPU P50 (256 / 512 tok) | **35.23 ms / 120.94 ms** | GPU or WebGPU target | 32.45 ms / 115.14 ms | 13.53 ms / 30.43 ms (raw ORT) |
-| Local standalone peak RSS | **228.05 MB** | GPU or WebGPU target | 264.28 MB (`seam-eval`) | Not measured |
+### 6-holdout v3 vs v4 comparison (`argmax`, `model_int8.onnx`)
 
-`Multilingual-MiniLM-L12-H384` v3 KD Pruned 45k INT8 (`outputs/minilm_v3_pruned45k`) is the default serving model. It reaches `0.00%` hard violations across all `1,009` held-out test records and all `58` long documents, and beats `115.29 MB` pruned `XLM-R-base` INT8 on `test_v3` (`0.8299` vs `0.8290`) at one third of the weight size and `2.78x` faster 256-token CPU latency. For GPU or WebGPU environments, `jhu-clsp/mmBERT-small` v3 FP16 (`269.18 MB`) leads every split (`0.8408` `test_v3`, `0.8599` `test_v2`, `0.8257` `golden`) with `0.00%` hard violations.
+Every entry below achieved `0.00%` hard structural violations. The `XLM-R-base v4` teacher (278M, 4 epochs, `bf16`) is included as the distillation reference.
+
+| Holdout split | `n` | MiniLM v3 45k INT8 Macro (Unlab) | MiniLM v4 45k INT8 Macro (Unlab) | v4 vs v3 Macro delta | XLM-R v4 Teacher Macro |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `test_v1` (Wiki) | 113 | 0.8575 (0.8845) | **0.8566 (0.8925)** | -0.0009 | 0.8640 |
+| `test_v2` (multi-domain) | 395 | 0.8371 (0.8799) | **0.8423 (0.8886)** | +0.0052 | 0.8604 |
+| `test_v3` (5-register) | 481 | 0.8295 (0.8753) | **0.8294 (0.8794)** | -0.0001 | 0.8433 |
+| `golden` (Tier 1 human) | 20 | 0.8031 (0.8228) | **0.8225 (0.8448)** | **+0.0194** | 0.8306 |
+| `test_v4` (mixed + modern) | 264 | 0.7333 (0.7983) | **0.8236 (0.8549)** | **+0.0903** | 0.8322 (0.8604 Unlab) |
+| `probe_v4` (blind Golden Probe) | 88 | 0.6828 (0.7137) | **0.7690 (0.7996)** | **+0.0862** | 0.7677 |
+
+### Thinned-decoder mixed-text diagnostics (`probe_v4`, `n=88`, `dp:standard`)
+
+Both transitional DP bonuses (`-0.50` em/en-dash bonus and `-0.65` `(1)`/`(2)` inline-list bonus) were retired in v4. On the blind 88-item Golden Probe (`data/probe_v4_mixed.jsonl`, `0` leaks), `MiniLM v4 KD Pruned 45k` INT8 keeps `0.00%` hard violations and `100%` `S/M/L` monotonicity while improving every slice:
+
+| Metric (`probe_v4`, `n=88`) | MiniLM v3 45k INT8 | MiniLM v4 45k INT8 (thinned) | Delta |
+| :--- | ---: | ---: | ---: |
+| Overall `dp:standard` Macro-F1 (Unlab) | 0.7345 | **0.7863 (0.8463)** | **+0.0518** |
+| `cross_script` Macro-F1 (`zh+en`, `ja+en`, `ko+en`) | 0.6814 | **0.7833** | **+0.1019** (`zh+en +16.23`, `ja+en +10.20`, `ko+en +3.72` pts) |
+| `modern_prose` Macro-F1 (Unlab) | 0.7360 | **0.8240 (0.8689)** | **+0.0880** |
+| `same_script` Macro-F1 (`es+en`, `fr+en`) | 0.7868 | **0.8296** | **+0.0428** |
+| `bilingual` Unlabeled F1 (`dp:standard` / `argmax`) | 0.8046 / 0.7470 | **0.8152 / 0.8280** | +0.0106 / +0.0810 |
+| `SSFPR` (`raw_argmax` script-switch false positive rate) | 16.11% (`72/447`) | **9.84% (`44/447`)** | **-38.9% relative** |
+| `dp:standard` script-switch recall | 78.33% | **83.33%** | +5.00 pts |
+| `GIR` (Guard Intervention Rate) | 0.28% | **0.17% (`2/1,190`)** | `0.00%` on `cross_script` and `bilingual` |
+
+### Cross-phase model overview
+
+| Metric | MiniLM v4 KD Pruned 45k (INT8) | MiniLM v3 KD Pruned 45k (INT8) | mmBERT-small v3 (FP16) | MiniLM v2 Pruned 45k (INT8) | MiniLM v1 (INT8 baseline) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| Recommended target | **CPU and browser (default)** | Legacy v3 CPU | **GPU and WebGPU** | Legacy v2 CPU | Legacy v1 CPU |
+| ONNX weight size (total bundle) | **37.62 MiB** (`39.37 MiB` total) | 37.62 MB (`39.37` total) | 269.18 MB | 37.62 MB (`39.37` total) | 112.63 MB |
+| Mixed + modern `test_v4` Macro-F1 (`n=264`) | **0.8236** (`0.8549` Unlab) | 0.7333 | Not eval | Not eval | Not eval |
+| 5-register `test_v3` Macro-F1 (`n=481`) | 0.8294 (`0.8794` Unlab) | 0.8299 (`0.8295` BS=1) | **0.8408** | Not eval | Not eval |
+| Multi-domain `test_v2` Macro-F1 (`n=395`) | 0.8423 (`0.8886` Unlab) | 0.8405 (`0.8374` BS=1) | **0.8599** | 0.8344 | Not eval |
+| v1 `test.jsonl` Macro-F1 (`n=113`) | 0.8566 (`0.8925` Unlab) | **0.8578** (`0.8575` BS=1) | Not eval | 0.8402 | 0.8232 |
+| Tier 1 `golden` Macro-F1 (`n=20`) | 0.8225 (`0.8448` Unlab) | 0.7968 (`0.8031` BS=1) | **0.8257** | 0.8140 | 0.8191 (PyTorch) |
+| Held-out hard violation rate | **0.00%** (all 6 holdouts) | **0.00%** (`1,009` records) | **0.00%** (`896` records) | 3.54% (`test_v2`) | 3.54% (`test_v1`) |
+| Latency (256 tok CPU P50 / browser WASM) | **37.4 ms CPU / 26.6 ms WASM** | 35.23 ms CPU | GPU or WebGPU target | 32.45 ms CPU | 13.53 ms (raw ORT) |
+
+`Multilingual-MiniLM-L12-H384` v4 KD Pruned 45k INT8 (`v4/minilm_v4_pruned45k`) is the default serving model. It preserves monolingual performance across all 9 languages (`+0.0194` on `golden`, `+0.0052` on `test_v2`, and higher unlabeled F1 on every split) while adding `+9.03` Macro-F1 points on `test_v4` and `+8.62` on blind `probe_v4` at `0.00%` hard violations. For GPU or WebGPU environments focused on monolingual maximum accuracy, `jhu-clsp/mmBERT-small` v3 FP16 (`269.18 MB`) leads `test_v3` (`0.8408`), `test_v2` (`0.8599`), and `golden` (`0.8257`) with `0.00%` hard violations.
 
 ## Quick start
 
-Binary `.onnx` weights and `tokenizer.json` files are hosted on **[Hugging Face (`duzui9039/multilingual-idea-unit-chunker`)](https://huggingface.co/duzui9039/multilingual-idea-unit-chunker)** (which preserves the recommended v3 serving bundles alongside the `v1` to `v3` research checkpoints). Download only the `39.37 MB` recommended CPU bundle (`v3/minilm_v3_pruned45k/`) into `hf_bundle/`, or reproduce from scratch via [Training reproduction](#training-reproduction):
+Binary `.onnx` weights and `tokenizer.json` files are hosted on **[Hugging Face (`duzui9039/multilingual-idea-unit-chunker`)](https://huggingface.co/duzui9039/multilingual-idea-unit-chunker)** (which preserves the recommended v4 serving bundle alongside the `v1` to `v4` research checkpoints). Download only the `39.37 MiB` recommended CPU and browser bundle (`v4/minilm_v4_pruned45k/`) into `hf_bundle/`, or reproduce from scratch via [Training reproduction](#training-reproduction):
 
 ```bash
 pip install -e ".[serve]" huggingface_hub
 hf download duzui9039/multilingual-idea-unit-chunker \
-  v3/minilm_v3_pruned45k/model_int8.onnx \
-  v3/minilm_v3_pruned45k/tokenizer.json \
-  v3/minilm_v3_pruned45k/inference_config.json \
+  v4/minilm_v4_pruned45k/model_int8.onnx \
+  v4/minilm_v4_pruned45k/tokenizer.json \
+  v4/minilm_v4_pruned45k/inference_config.json \
   --local-dir hf_bundle
 ```
 
 ### 1. Start the local ONNX server
 
-Start the HTTP server pointing at the downloaded bundle (or omit `--model-dir` if you placed the files in the default `outputs/minilm_v3_pruned45k/` directory):
+Start the HTTP server pointing at the downloaded v4 bundle (or `--model-dir outputs/minilm_v4_pruned45k` if you trained locally):
 
 ```bash
-python scripts/run_server.py --model-dir hf_bundle/v3/minilm_v3_pruned45k
+python scripts/run_server.py --model-dir hf_bundle/v4/minilm_v4_pruned45k
 ```
 
-On Windows, if you created a `.venv-train` environment and placed the bundle in `outputs/minilm_v3_pruned45k/`, run:
+On Windows, if you created a `.venv-train` environment and placed the bundle in `outputs/minilm_v4_pruned45k/`, run:
 
 ```powershell
-.\scripts\start_server.ps1
+.\scripts\start_server.ps1 --model-dir outputs/minilm_v4_pruned45k
 ```
 
 The server listens on `http://127.0.0.1:8765` by default and exposes two JSON endpoints. Verify both endpoints with `curl`:
@@ -88,7 +116,7 @@ curl -X POST http://127.0.0.1:8765/chunk \
 
 ### 2. Connect the Chunk Reader browser extension
 
-The companion Chrome and Edge extension lives in its own repository at **[duzui300/chunk-reader](https://github.com/duzui300/chunk-reader)** (v0.4.2+):
+The companion Chrome and Edge extension lives in its own repository at **[duzui300/chunk-reader](https://github.com/duzui300/chunk-reader)** (`v0.5.0`):
 
 ```bash
 git clone https://github.com/duzui300/chunk-reader.git
@@ -101,94 +129,92 @@ Load the unpacked extension in Chrome or Edge (version 109 or newer):
 
 1. Open `chrome://extensions` or `edge://extensions` and turn on **Developer mode**.
 2. Click **Load unpacked** and select `chunk-reader/dist`.
-3. **Zero-setup browser mode (default ONNX):** Click **Start ONNX** in the popup quick bar (or click the engine badge on the floating pill). The extension downloads the `39.37 MB` INT8 bundle once from Hugging Face into the browser Cache API and runs it directly inside an MV3 Offscreen Document (`onnxruntime-web` WASM). Clicking **Stop ONNX** closes the Offscreen Document and frees 100% of model memory immediately.
+3. **Zero-setup browser mode (default ONNX):** Click **Start ONNX** in the popup quick bar (or click the engine badge on the floating pill). The extension downloads the `39.37 MiB` `v4/minilm_v4_pruned45k` INT8 bundle once from Hugging Face into the browser Cache API (`chunk-reader-onnx-v4`, automatically cleaning up legacy `v3` cache entries) and runs it directly inside an MV3 Offscreen Document (`onnxruntime-web` WASM: `451.4 ms` warm load, `26.6 ms` warm paragraph inference). Clicking **Stop ONNX** closes the Offscreen Document and frees 100% of model memory immediately.
 4. **Optional local HTTP server mode:** To run against the native Python server above instead, select **Local ONNX Server (HTTP)** (`http://127.0.0.1:8765`, level mode **Auto (S/M/L Neural DP)**) and click **Test Server**.
-5. Open any article in one of the 9 supported languages (including bilingual or mixed-script paragraphs) and press `Alt+C` to start chunk highlighting.
+5. Open any article in one of the 9 supported languages (including bilingual, mixed-script, or modern technical prose) and press `Alt+C` to start chunk highlighting.
 
-In **Auto** level mode, the floating pill buttons **S**, **M**, and **L** invoke 3-tier neural-probability 1D DP with unified script-aware reading-unit weighting, unspaced em/en dash boundaries, academic abbreviation and inline-list-marker guards, and local intra-word integrity across monolingual and bilingual blocks. If the ONNX runtime is stopped, the extension falls back to its built-in offline rule engine. See [integrations/README.md](integrations/README.md) for the exact HTTP API contract and [duzui300/chunk-reader](https://github.com/duzui300/chunk-reader) for full extension documentation.
+In **Auto** level mode, the floating pill buttons **S**, **M**, and **L** invoke the thinned 3-tier neural-probability 1D DP decoder (`98.24%` boundary F1 and `85/100` exact parity across 20 test cases including 8 Phase 4 mixed/modern cases) with unified script-aware reading-unit weighting and local intra-word integrity across monolingual and code-switched blocks. During DOM extraction, `chunk-reader v0.5.0` skips `<pre>`/code containers, native `<math>`/KaTeX/MathJax display blocks, and dense data tables while preserving inline `<code>` and natural-language prose. If the ONNX runtime is stopped, the extension falls back to its built-in offline rule engine. See [integrations/README.md](integrations/README.md) for the exact HTTP API contract and [duzui300/chunk-reader](https://github.com/duzui300/chunk-reader) for full extension documentation.
 
 ## Training reproduction
 
-Install the training dependencies (`pip install -e ".[train]"`), then run the v3 pipeline stages in order.
+Install the training dependencies (`pip install -e ".[train]"`), then run the v4 pipeline stages in order.
 
-1. Fetch the 6,300-paragraph 9-language non-Wikipedia corpus (`Wikisource`, `Wikibooks`, `Wikinews`, `Wikivoyage`, `Wikiversity`):
-
-```bash
-python scripts/fetch_corpus_v3.py --output data/raw_corpus_v3.jsonl --target-per-lang 700
-```
-
-2. After Teacher B annotation, rebuild the leak-free `doc_id`-grouped splits (`data/train_v3.jsonl`, `data/val_v3.jsonl`, `data/test_v3.jsonl`) with boosted `35%` Chinese comma-drop augmentation and generate the cross-register dual-teacher audit report (`data/val_v3.jsonl`, `data/test_v3.jsonl`, and `data/helium_audit_v3_90.jsonl` are already tracked):
+1. Fetch the zero-leakage Phase 4 mixed-text and modern-prose corpus (`zh+en` 550, `ja+en` 550, `ko+en` 400, `modern_prose` 900, `fr+en` 200, `es+en` 196, `bilingual` 200):
 
 ```bash
-python scripts/prepare_dataset_v3.py
+python scripts/fetch_corpus_v4.py --out data/raw_corpus_v4.jsonl
 ```
 
-3. Train the same-tokenizer `FacebookAI/xlm-roberta-base` (278M) teacher with exact weighted gradient accumulation (`--drop-last-group`) and `--straddle-policy label`:
+2. After Teacher B v4 annotation (`2,968 / 2,996`, `99.07%` pass rate across `1,279` distinct source docs), rebuild the leak-free canonical `doc_id`-grouped splits (`data/train_v4.jsonl` with `16,265` records across `4,235` distinct docs, `data/val_v4.jsonl` with `189`, `data/test_v4.jsonl` with `264`, and combined `data/val_v3_v4.jsonl` with `663`; `val_v4`, `test_v4`, `val_v3_v4`, and the blind 88-item `data/probe_v4_mixed.jsonl` are already tracked):
+
+```bash
+python scripts/prepare_dataset_v4.py
+```
+
+3. Train the same-tokenizer `FacebookAI/xlm-roberta-base` (278M) v4 teacher (`4` epochs, `bf16`) with `--straddle-policy label` and 6-holdout evaluation:
 
 ```bash
 python scripts/train_and_eval.py \
   --model FacebookAI/xlm-roberta-base \
-  --train data/train_v3.jsonl \
-  --val data/val_v3.jsonl \
-  --test data/test_v3.jsonl \
-  --extra-test data/test_v2.jsonl \
-  --golden phase1/tier1_seed_golden.jsonl \
-  --output-dir outputs/xlmr_v3_teacher \
+  --train data/train_v4.jsonl \
+  --val data/val_v3_v4.jsonl \
+  --test data/test_v4.jsonl \
+  --extra-eval test_v3=data/test_v3.jsonl test_v2=data/test_v2.jsonl test_v1=data/test.jsonl golden=phase1/tier1_seed_golden.jsonl probe_v4=data/probe_v4_mixed.jsonl \
+  --output-dir outputs/xlmr_v4_teacher \
   --epochs 4 \
-  --batch-size 16 \
-  --grad-accum 2 \
-  --drop-last-group \
+  --batch-size 8 \
+  --grad-accum 4 \
   --straddle-policy label \
   --grad-checkpointing \
   --lr 2e-5
 ```
 
-4. Distill `xlmr_v3_teacher` into `Multilingual-MiniLM-L12-H384` via `--kd-teacher-dir` (`--kd-alpha 0.5 --kd-temp 2.0`):
+4. Distill `xlmr_v4_teacher` into `Multilingual-MiniLM-L12-H384` via `--kd-teacher-dir` (`--kd-alpha 0.5 --kd-temp 2.0`):
 
 ```bash
 python scripts/train_and_eval.py \
   --model microsoft/Multilingual-MiniLM-L12-H384 \
-  --train data/train_v3.jsonl \
-  --val data/val_v3.jsonl \
-  --test data/test_v3.jsonl \
-  --extra-test data/test_v2.jsonl \
-  --golden phase1/tier1_seed_golden.jsonl \
-  --output-dir outputs/minilm_v3_kd \
+  --train data/train_v4.jsonl \
+  --val data/val_v3_v4.jsonl \
+  --test data/test_v4.jsonl \
+  --extra-eval test_v3=data/test_v3.jsonl test_v2=data/test_v2.jsonl test_v1=data/test.jsonl golden=phase1/tier1_seed_golden.jsonl probe_v4=data/probe_v4_mixed.jsonl \
+  --output-dir outputs/minilm_v4_kd \
   --epochs 5 \
-  --batch-size 16 \
-  --grad-accum 2 \
-  --drop-last-group \
+  --batch-size 8 \
+  --grad-accum 4 \
   --straddle-policy label \
-  --kd-teacher-dir outputs/xlmr_v3_teacher/best_model \
+  --kd-teacher-dir outputs/xlmr_v4_teacher/best_model \
   --kd-alpha 0.5 \
   --kd-temp 2.0 \
+  --grad-checkpointing \
+  --dp-eval \
   --lr 3e-5
 ```
 
-5. Prune the distilled MiniLM vocabulary from `250,002` down to `45,000` 9-language tokens across all three corpora and export the `37.62 MB` INT8 ONNX model:
+5. Prune the distilled MiniLM v4 vocabulary from `250,002` down to `45,000` 9-language tokens across `train_v4` and `val_v3_v4` and export the `37.62 MiB` INT8 ONNX model:
 
 ```bash
 python scripts/phase2_quant_and_prune.py prune-minilm \
-  --model-dir outputs/minilm_v3_kd \
-  --corpora data/raw_corpus.jsonl data/raw_corpus_v2.jsonl data/raw_corpus_v3.jsonl \
+  --model-dir outputs/minilm_v4_kd \
+  --corpora data/train_v4.jsonl data/val_v3_v4.jsonl \
   --test data/test_v3.jsonl \
-  --extra-test data/test_v2.jsonl \
+  --extra-test data/test_v4.jsonl \
   --golden phase1/tier1_seed_golden.jsonl \
   --target-vocab 45000 \
-  --output-dir outputs/minilm_v3_pruned45k
+  --output-dir outputs/minilm_v4_pruned45k
 ```
 
-6. Benchmark long-document sliding-window seam F1 on `>700`-token documents across all 9 languages:
+6. Evaluate the thinned decoder on the 88-item blind Golden Probe (`SSFPR`, `GIR`, `S/M/L` monotonicity, and per-slice Macro-F1):
 
 ```bash
-python scripts/phase2_quant_and_prune.py seam-eval \
-  --model-dir outputs/minilm_v3_pruned45k \
+python scripts/eval_phase4_probe.py \
+  --probe data/probe_v4_mixed.jsonl \
+  --model-dir outputs/minilm_v4_pruned45k \
   --model-file model_int8.onnx \
-  --test data/test_v3.jsonl \
-  --output-json outputs/minilm_v3_pruned45k/seam_report.json
+  --output-json outputs/phase4_v4_probe.json
 ```
 
-7. Train `jhu-clsp/mmBERT-small` v3 for the GPU and WebGPU FP16 milestone (`269.18 MB`):
+7. For the GPU and WebGPU monolingual FP16 accuracy tier (`269.18 MB`), train `jhu-clsp/mmBERT-small` v3:
 
 ```bash
 python scripts/train_and_eval.py \
@@ -210,7 +236,7 @@ python scripts/train_and_eval.py \
 
 ## Repository layout
 
-Only public tracked files appear below. Local research notes, intermediate corpora and teacher logs, large training splits (`data/train_v2.jsonl` at `6.83 MB`, `data/train_v3.jsonl` at `15.27 MB`), and binary model weights are excluded by `.gitignore`. Regenerate the tracked file list with `git ls-files`.
+Only public tracked files appear below. Local research notes, intermediate corpora and teacher logs, large training splits (`data/train_v2.jsonl`, `data/train_v3.jsonl`, `data/train_v4.jsonl`), and binary model weights are excluded by `.gitignore`. Regenerate the tracked file list with `git ls-files`.
 
 ```text
 multilingual-idea-unit-chunker/
@@ -220,6 +246,7 @@ multilingual-idea-unit-chunker/
 ├── .gitattributes
 ├── .gitignore
 ├── docs/
+│   ├── phase4-mixed-text-plan.md
 │   ├── research-journey-and-report.md
 │   ├── v1-evaluation-report.md
 │   ├── v2-evaluation-report.md
@@ -236,14 +263,19 @@ multilingual-idea-unit-chunker/
 │   ├── teacher_b.py
 │   └── validator.py
 ├── scripts/
+│   ├── build_phase4_probe.py
 │   ├── colab_smoke_parity.py
+│   ├── eval_phase4_probe.py
+│   ├── eval_teacher_b_calibration.py
 │   ├── fetch_corpus.py
 │   ├── fetch_corpus_v2.py
 │   ├── fetch_corpus_v3.py
+│   ├── fetch_corpus_v4.py
 │   ├── phase2_quant_and_prune.py
 │   ├── prepare_dataset.py
 │   ├── prepare_dataset_v2.py
 │   ├── prepare_dataset_v3.py
+│   ├── prepare_dataset_v4.py
 │   ├── run_server.py
 │   ├── start_server.ps1
 │   ├── summarize_eval.py
@@ -254,8 +286,12 @@ multilingual-idea-unit-chunker/
 │   ├── test_inference.py
 │   ├── test_phase2_tools.py
 │   ├── test_phase3_features.py
+│   ├── test_phase4_probe.py
 │   ├── test_pipeline.py
-│   └── test_server.py
+│   ├── test_prepare_dataset_v4.py
+│   ├── test_server.py
+│   ├── test_teacher_b_v4.py
+│   └── test_train_and_eval_v4.py
 ├── phase1/
 │   ├── tier1_seed_golden.jsonl
 │   ├── tier1_seed_raw.jsonl
@@ -264,21 +300,29 @@ multilingual-idea-unit-chunker/
 │   ├── helium_audit_90.jsonl
 │   ├── helium_audit_v2_90.jsonl
 │   ├── helium_audit_v3_90.jsonl
+│   ├── probe_v4_mixed.jsonl
 │   ├── test.jsonl
 │   ├── test_v2.jsonl
 │   ├── test_v3.jsonl
+│   ├── test_v4.jsonl
 │   ├── train.jsonl
 │   ├── val.jsonl
 │   ├── val_v2.jsonl
-│   └── val_v3.jsonl
+│   ├── val_v3.jsonl
+│   ├── val_v3_v4.jsonl
+│   └── val_v4.jsonl
 └── outputs/
     ├── dataset_summary.json
     ├── dataset_v2_summary.json
     ├── dataset_v3_summary.json
+    ├── dataset_v4_summary.json
     ├── dual_teacher_audit_90.json
     ├── dual_teacher_audit_v2_90.json
     ├── dual_teacher_audit_v3_90.json
     ├── live_onnx_verify.json
+    ├── phase4_teacher_b_calibration_88.json
+    ├── phase4_v3_baseline_probe.json
+    ├── phase4_v4_probe.json
     ├── smoke_parity.json
     ├── minilm_v1/
     ├── minilm_v2/
@@ -287,26 +331,29 @@ multilingual-idea-unit-chunker/
     ├── minilm_v3_kd/
     ├── minilm_v3_label/
     ├── minilm_v3_pruned45k/
+    ├── minilm_v4_kd/
+    ├── minilm_v4_pruned45k/
     ├── mmbert_v1/
     ├── mmbert_v2/
     ├── mmbert_v3/
     ├── xlmr_v3_pruned45k/
-    └── xlmr_v3_teacher/
+    ├── xlmr_v3_teacher/
+    └── xlmr_v4_teacher/
 ```
 
 ## Testing
 
-Run the Python unit tests from the repository root (`56` tests across 6 files; install `.[train]` to run the PyTorch gradient-accumulation and KD tests alongside the core suite):
+Run the Python unit tests from the repository root (`77` tests across 10 files; install `.[train]` to run the PyTorch gradient-accumulation and KD tests alongside the core suite):
 
 ```bash
 pytest -v
 ```
 
-For browser extension tests (`97` deterministic tests plus live WASM parity across 5 files), see **[duzui300/chunk-reader](https://github.com/duzui300/chunk-reader)**.
+For browser extension tests (`103/103` deterministic tests plus live WASM parity across 20 cases including 8 Phase 4 mixed and modern-prose cases), see **[duzui300/chunk-reader](https://github.com/duzui300/chunk-reader)**.
 
 ## License and acknowledgments
 
 This repository is released under the [MIT License](LICENSE).
 
 - The idea-unit phrasing formulation builds on research in prosodic and reading chunking, including Lee et al. (Interspeech 2025, [arXiv:2507.18044](https://arxiv.org/abs/2507.18044)).
-- Pretrained encoder backbones are [`microsoft/Multilingual-MiniLM-L12-H384`](https://huggingface.co/microsoft/Multilingual-MiniLM-L12-H384) (distilled from [`FacebookAI/xlm-roberta-base`](https://huggingface.co/FacebookAI/xlm-roberta-base) and pruned to 45k 9-language tokens for v3) and [`jhu-clsp/mmBERT-small`](https://huggingface.co/jhu-clsp/mmBERT-small).
+- Pretrained encoder backbones are [`microsoft/Multilingual-MiniLM-L12-H384`](https://huggingface.co/microsoft/Multilingual-MiniLM-L12-H384) (distilled from [`FacebookAI/xlm-roberta-base`](https://huggingface.co/FacebookAI/xlm-roberta-base) and pruned to 45k 9-language tokens for v3 and v4) and [`jhu-clsp/mmBERT-small`](https://huggingface.co/jhu-clsp/mmBERT-small).
