@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Iterator, Sequence
 import inspect
 import json
 import math
@@ -854,33 +854,32 @@ def compute_steps_per_epoch(
 
 
 def iter_accumulation_groups(
-    batches: Sequence[Any] | Any,
+    batches: Iterable[Any],
     grad_accum: int,
     *,
     drop_last_group: bool = False,
     expected_batch_size: int | None = None,
-) -> list[list[Any]]:
+) -> Iterator[list[Any]]:
     if grad_accum < 1:
         raise ValueError(f"grad_accum must be >= 1, got {grad_accum}")
-    groups: list[list[Any]] = []
+    yielded_any = False
     current: list[Any] = []
     for batch in batches:
         current.append(batch)
         if len(current) == grad_accum:
-            groups.append(current)
+            is_short_batch = (
+                drop_last_group
+                and expected_batch_size is not None
+                and any(len(b["labels"]) < expected_batch_size for b in current)
+            )
+            if is_short_batch and yielded_any:
+                current = []
+                break
+            yield current
+            yielded_any = True
             current = []
-    if current:
-        if not drop_last_group:
-            groups.append(current)
-        elif not groups:
-            # Never drop all data if the entire dataset is smaller than one effective batch.
-            groups.append(current)
-    if drop_last_group and expected_batch_size is not None and len(groups) > 1:
-        # Guard against a full-length group whose last mini-batch was smaller than expected_batch_size.
-        last_group = groups[-1]
-        if any(len(b["labels"]) < expected_batch_size for b in last_group):
-            groups.pop()
-    return groups
+    if current and (not drop_last_group or not yielded_any):
+        yield current
 
 
 def compute_group_weight_mass(
@@ -942,19 +941,24 @@ def run_accumulation_group(
             loss.backward()
         group_loss_sum += float(raw_sum.item())
 
+    optimizer_stepped = True
     if use_scaler and scaler is not None:
         scaler.unscale_(optimizer)
         torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
+        scale_before = float(scaler.get_scale())
         scaler.step(optimizer)
         scaler.update()
+        scale_after = float(scaler.get_scale())
+        scaler_enabled = bool(scaler.is_enabled()) if hasattr(scaler, "is_enabled") else True
+        optimizer_stepped = (not scaler_enabled) or (scale_before > 0.0 and scale_after >= scale_before)
     else:
         torch.nn.utils.clip_grad_norm_(model.parameters(), grad_clip)
         optimizer.step()
 
-    if scheduler is not None:
+    if optimizer_stepped and scheduler is not None:
         scheduler.step()
     optimizer.zero_grad(set_to_none=True)
-    return group_loss_sum, w_val, True
+    return group_loss_sum, w_val, optimizer_stepped
 
 
 def _resolve_special_ids(tokenizer: Any) -> tuple[int | None, int | None, int]:
@@ -1009,6 +1013,8 @@ def predict_logits_pytorch(
     max_length: int,
     eval_batch_size: int,
     class_weights_tensor: Any | None = None,
+    *,
+    straddle_policy: str = "label",
 ) -> tuple[list[tuple[Any, list[tuple[int, int]]]], float | None]:
     import numpy as np
     import torch
@@ -1069,7 +1075,12 @@ def predict_logits_pytorch(
         for rec, item, rec_logits in zip(records, encoded, stitched):
             if len(item["offsets"]) == 0:
                 continue
-            gold_labels = align_char_breaks_to_tokens(rec["text"], item["offsets"], rec["breaks"])
+            gold_labels = align_char_breaks_to_tokens(
+                rec["text"],
+                item["offsets"],
+                rec["breaks"],
+                straddle_policy=straddle_policy,
+            )
             logits_t = torch.from_numpy(rec_logits)
             labels_t = torch.tensor(gold_labels, dtype=torch.long)
             valid = labels_t[labels_t != -100]
@@ -1696,6 +1707,7 @@ def main(argv: list[str] | None = None) -> int:
             args.max_length,
             args.eval_batch_size,
             class_weights_tensor=weights_tensor,
+            straddle_policy=args.straddle_policy,
         )
         val_preds = decode_from_logits(val_records, val_logits)
         val_eval = evaluate_predictions(val_records, val_preds)
@@ -1740,6 +1752,7 @@ def main(argv: list[str] | None = None) -> int:
         args.max_length,
         args.eval_batch_size,
         class_weights_tensor=weights_tensor,
+        straddle_policy=args.straddle_policy,
     )
     calibration = tune_label_biases(val_records, val_logits_best, min_b2=args.min_b2)
     tuned_biases = calibration["label_biases"]
