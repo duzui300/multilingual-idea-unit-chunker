@@ -27,7 +27,7 @@ The examples below come directly from `outputs/minilm_v3_pruned45k/local_bench.j
 Phase 4 (v4) expanded training to `16,265` records across `4,235` distinct canonical documents by adding `2,968 / 2,996` (`99.07%` pass rate) authentic zero-leakage mixed-script, same-script, bilingual, and modern-prose paragraphs (`zh+en`, `ja+en`, `ko+en`, `es+en`, `fr+en`, `bilingual`, and `modern_prose`), distilled a 278M `FacebookAI/xlm-roberta-base` v4 teacher into `Multilingual-MiniLM-L12-H384`, re-pruned the 9-language vocabulary to `45,000` tokens, and retired both transitional DP bonuses (`-0.50` em/en-dash bonus and `-0.65` `(1)`/`(2)` inline-list bonus). Read the flagship research report and phase-by-phase evaluations:
 
 - **[docs/research-journey-and-report.md](docs/research-journey-and-report.md)** is the complete end-to-end engineering and research report covering all four phases, every major failure discovered (browser UX, ModernBERT INT8 collapse, CJK punctuation straddling, weighted gradient accumulation, INT8 inversion, and mixed-script decoder thinning), and how each issue was solved.
-- [docs/phase4-mixed-text-plan.md](docs/phase4-mixed-text-plan.md) documents the Phase 4 mixed-text and modern-prose architecture, retired-rule checklist, and final verified metrics.
+- [docs/v4-evaluation-report.md](docs/v4-evaluation-report.md) documents Phase 4 mixed-text and modern-prose corpus scaling, blind 88-item calibration, 6-holdout zero-forgetting results, decoder-thinning ablations, and browser WASM parity.
 - [docs/v3-evaluation-report.md](docs/v3-evaluation-report.md) documents Phase 3 five-register scaling, the hill-climbing ladder, `XLM-R-base` knowledge distillation, 45k INT8 comparison, and `0.00%` violation verification.
 - [docs/v2-evaluation-report.md](docs/v2-evaluation-report.md) documents Phase 2 multi-domain expansion, 45k vocabulary pruning, the `mmBERT-small` quantization study, and 3-tier neural DP design.
 - [docs/v1-evaluation-report.md](docs/v1-evaluation-report.md) documents the Phase 1 Wikipedia baseline and initial dual-teacher audit.
@@ -246,11 +246,11 @@ multilingual-idea-unit-chunker/
 ├── .gitattributes
 ├── .gitignore
 ├── docs/
-│   ├── phase4-mixed-text-plan.md
 │   ├── research-journey-and-report.md
 │   ├── v1-evaluation-report.md
 │   ├── v2-evaluation-report.md
-│   └── v3-evaluation-report.md
+│   ├── v3-evaluation-report.md
+│   └── v4-evaluation-report.md
 ├── integrations/
 │   └── README.md
 ├── src/chunker/
