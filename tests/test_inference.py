@@ -867,3 +867,105 @@ def test_abbrevs_initials_newline_boundary_and_quotes_symbols() -> None:
     breaks_dc = decode_token_predictions_to_breaks(dash_close, offsets_dc, [0, 0, 2, 0, 0, 0], "en")
     assert breaks_dc == [{"char_idx": close_end, "level": 2}]
     assert validate_record(dash_close, breaks_dc, "en").ok
+
+
+def test_dp_em_en_dash_boundary_bonus_and_numeric_range_exclusion() -> None:
+    def _dash_aware_offsets(s: str) -> list[tuple[int, int]]:
+        spans: list[tuple[int, int]] = []
+        i = 0
+        n = len(s)
+        while i < n:
+            if s[i].isspace():
+                i += 1
+                continue
+            if s[i] in ("\u2014", "\u2013"):
+                spans.append((i, i + 1))
+                i += 1
+                continue
+            j = i
+            while j < n and not s[j].isspace() and s[j] not in ("\u2014", "\u2013"):
+                j += 1
+            spans.append((i, j))
+            i = j
+        return spans
+
+    # 1) Post-dash boundary (agentic—|and, p_break=0.326) beats downstream narrative agency | to be (0.942).
+    s_new = (
+        "We consider \u201cagentic routers\u201d and \u201cnarrative agency\u201d to be "
+        "ambiguously agentic\u2014and narrative agency to be ambiguously "
+        "persona-like\u2014for the reasons discussed above."
+    )
+    offsets_new = _dash_aware_offsets(s_new)
+    probs_new: list[tuple[float, float, float]] = [(0.96, 0.03, 0.01) for _ in offsets_new]
+    em1 = s_new.index("\u2014")
+    em2 = s_new.index("\u2014", em1 + 1)
+    idx_em1 = next(i for i, (s, e) in enumerate(offsets_new) if s == em1 and e == em1 + 1)
+    idx_em2 = next(i for i, (s, e) in enumerate(offsets_new) if s == em2 and e == em2 + 1)
+    idx_agency1 = next(i for i, (s, e) in enumerate(offsets_new) if s_new[s:e] == "agency\u201d")
+    idx_agency2 = next(i for i, (s, e) in enumerate(offsets_new) if s_new[s:e] == "agency" and s > em1)
+    probs_new[idx_agency1] = (0.020, 0.960, 0.020)
+    probs_new[idx_em1] = (0.674, 0.050, 0.276)      # p_break = 0.326 (L2-dominant em-dash)
+    probs_new[idx_agency2] = (0.058, 0.930, 0.012)  # p_break = 0.942 (L1-dominant downstream)
+    probs_new[idx_em2] = (0.244, 0.076, 0.680)      # p_break = 0.756
+
+    dp_new = decode_probs_to_breaks_dp(s_new, offsets_new, probs_new, "en", "standard")
+    pos_new = {b["char_idx"] for b in dp_new}
+    assert em1 + 1 in pos_new
+    assert em2 + 1 in pos_new
+    assert offsets_new[idx_agency2][1] not in pos_new
+    assert validate_record(s_new, dp_new, "en").ok
+
+    # 2) Pre-dash boundary (emotions|—like, p_break=0.582) receives bonus and beats competing non-dash break.
+    s_pre = (
+        "They appear to express emotions\u2014like frustration when struggling with a "
+        "task\u2014despite no explicit training."
+    )
+    offsets_pre = _dash_aware_offsets(s_pre)
+    probs_pre: list[tuple[float, float, float]] = [(0.96, 0.03, 0.01) for _ in offsets_pre]
+    em_pre1 = s_pre.index("\u2014")
+    em_pre2 = s_pre.index("\u2014", em_pre1 + 1)
+    idx_emotions = next(i for i, (s, e) in enumerate(offsets_pre) if s_pre[s:e] == "emotions")
+    idx_frust = next(i for i, (s, e) in enumerate(offsets_pre) if s_pre[s:e] == "frustration")
+    idx_em_pre2 = next(i for i, (s, e) in enumerate(offsets_pre) if s == em_pre2 and e == em_pre2 + 1)
+    probs_pre[idx_emotions] = (0.418, 0.500, 0.082)  # p_break = 0.582 right before em-dash
+    probs_pre[idx_frust] = (0.200, 0.750, 0.050)     # stronger non-dash competitor
+    probs_pre[idx_em_pre2] = (0.150, 0.700, 0.150)
+
+    dp_pre = decode_probs_to_breaks_dp(s_pre, offsets_pre, probs_pre, "en", "standard")
+    pos_pre = {b["char_idx"] for b in dp_pre}
+    assert em_pre1 in pos_pre
+    assert offsets_pre[idx_frust][1] not in pos_pre
+    assert validate_record(s_pre, dp_pre, "en").ok
+
+    # 3) Numeric en-dash ranges (2020–2025, 10–20) must NOT receive the dash bonus.
+    for text_num, left_tok, right_tok, clean_tok in [
+        (
+            "The annual longitudinal study spanning 2020\u20132025 recorded steady growth across every region.",
+            "2020",
+            "2025",
+            "2025",
+        ),
+        (
+            "This year\u2019s report recorded 10\u201320 percent steady growth across every coastal region.",
+            "10",
+            "20",
+            "percent",
+        ),
+    ]:
+        offsets_num = _dash_aware_offsets(text_num)
+        probs_num: list[tuple[float, float, float]] = [(0.96, 0.03, 0.01) for _ in offsets_num]
+        en_idx = text_num.index("\u2013")
+        idx_left = next(i for i, (s, e) in enumerate(offsets_num) if text_num[s:e] == left_tok)
+        idx_en = next(i for i, (s, e) in enumerate(offsets_num) if s == en_idx and e == en_idx + 1)
+        idx_clean = next(i for i, (s, e) in enumerate(offsets_num) if text_num[s:e] == clean_tok)
+        assert any(text_num[s:e] == right_tok for s, e in offsets_num)
+        probs_num[idx_left] = (0.65, 0.35, 0.00)   # p_break=0.35 pre-dash inside numeric range
+        probs_num[idx_en] = (0.65, 0.35, 0.00)     # p_break=0.35 post-dash inside numeric range
+        probs_num[idx_clean] = (0.45, 0.55, 0.00)  # non-dash break beats 0.35 only if no dash bonus
+
+        dp_num = decode_probs_to_breaks_dp(text_num, offsets_num, probs_num, "en", "standard")
+        pos_num = {b["char_idx"] for b in dp_num}
+        assert en_idx not in pos_num
+        assert en_idx + 1 not in pos_num
+        assert offsets_num[idx_clean][1] in pos_num
+        assert validate_record(text_num, dp_num, "en").ok

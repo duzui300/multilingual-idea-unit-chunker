@@ -183,6 +183,7 @@ class _DpCandidate:
     is_dangling_func: bool
     is_mid_katakana: bool = False
     is_list_item_start: bool = False
+    is_dash_boundary: bool = False
 
 
 class WindowSpec(NamedTuple):
@@ -688,6 +689,41 @@ def _preceding_word(text: str, idx: int) -> str:
     return text[start:end]
 
 
+def _is_dash_boundary(text: str, idx: int) -> bool:
+    n = len(text)
+    next_pos = idx
+    while next_pos < n and text[next_pos].isspace():
+        next_pos += 1
+
+    if idx > 0 and text[idx - 1] in DASH_SEPARATORS:
+        prev_non_space = idx - 2
+        while prev_non_space >= 0 and text[prev_non_space].isspace():
+            prev_non_space -= 1
+        if (
+            prev_non_space >= 0
+            and text[prev_non_space].isdigit()
+            and next_pos < n
+            and text[next_pos].isdigit()
+        ):
+            return False
+        return True
+
+    if next_pos < n and text[next_pos] in DASH_SEPARATORS:
+        after_dash = next_pos + 1
+        while after_dash < n and text[after_dash].isspace():
+            after_dash += 1
+        if (
+            idx > 0
+            and text[idx - 1].isdigit()
+            and after_dash < n
+            and text[after_dash].isdigit()
+        ):
+            return False
+        return True
+
+    return False
+
+
 def _is_dp_sentence_end(text: str, idx: int) -> bool:
     if not _is_sentence_terminal(text, idx):
         return False
@@ -916,6 +952,9 @@ def _solve_segment_dp(
             cost += 1.5
         if cand.is_list_item_start and p_break >= 0.25:
             cost -= 0.65
+        # Transitional Phase 3/v0.4 heuristic (slated for Phase 4 model absorption & retirement).
+        if cand.is_dash_boundary and p_break >= 0.20:
+            cost -= 0.50
         split_costs[idx_in_pos] = cost
 
     prune_len = profile.max_len * 2.5
@@ -1029,6 +1068,7 @@ def decode_probs_to_breaks_dp(
                 is_dangling_func=is_dangling_func,
                 is_mid_katakana=is_mid_katakana,
                 is_list_item_start=is_list_item_start,
+                is_dash_boundary=_is_dash_boundary(text, idx),
             )
         )
 
