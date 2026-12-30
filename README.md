@@ -88,7 +88,7 @@ curl -X POST http://127.0.0.1:8765/chunk \
 
 ### 2. Connect the Chunk Reader browser extension
 
-The companion Chrome and Edge extension lives in its own repository at **[duzui300/chunk-reader](https://github.com/duzui300/chunk-reader)** (v0.3.0+):
+The companion Chrome and Edge extension lives in its own repository at **[duzui300/chunk-reader](https://github.com/duzui300/chunk-reader)** (v0.4.2+):
 
 ```bash
 git clone https://github.com/duzui300/chunk-reader.git
@@ -97,15 +97,15 @@ npm install
 npm run build
 ```
 
-Load the unpacked extension in Chrome or Edge (version 105 or newer):
+Load the unpacked extension in Chrome or Edge (version 109 or newer):
 
 1. Open `chrome://extensions` or `edge://extensions` and turn on **Developer mode**.
 2. Click **Load unpacked** and select `chunk-reader/dist`.
-3. Open the extension popup and click **Enable ONNX** (or select **Local Chunk Model (ONNX)** with endpoint `http://127.0.0.1:8765` and level mode **Auto (S/M/L Neural DP)**).
-4. Click **Test Server** to verify the connection.
-5. Open any article in one of the 9 supported languages and press `Alt+C` to start chunk highlighting. You can also click the engine badge on the floating control pill to enable or pause ONNX in one click at any time.
+3. **Zero-setup browser mode (default ONNX):** Click **Start ONNX** in the popup quick bar (or click the engine badge on the floating pill). The extension downloads the `39.37 MB` INT8 bundle once from Hugging Face into the browser Cache API and runs it directly inside an MV3 Offscreen Document (`onnxruntime-web` WASM). Clicking **Stop ONNX** closes the Offscreen Document and frees 100% of model memory immediately.
+4. **Optional local HTTP server mode:** To run against the native Python server above instead, select **Local ONNX Server (HTTP)** (`http://127.0.0.1:8765`, level mode **Auto (S/M/L Neural DP)**) and click **Test Server**.
+5. Open any article in one of the 9 supported languages (including bilingual or mixed-script paragraphs) and press `Alt+C` to start chunk highlighting.
 
-In **Auto** level mode, the floating pill buttons **S**, **M**, and **L** send `level_mode: "auto"` with `granularity: "short"`, `"standard"`, and `"long"` so each tier runs neural-probability 1D DP with distinct length targets. If you stop the local server, the extension falls back to its built-in offline rule engine. See [integrations/README.md](integrations/README.md) for the exact HTTP API contract and [duzui300/chunk-reader](https://github.com/duzui300/chunk-reader) for full extension documentation.
+In **Auto** level mode, the floating pill buttons **S**, **M**, and **L** invoke 3-tier neural-probability 1D DP with unified script-aware reading-unit weighting, unspaced em/en dash boundaries, academic abbreviation and inline-list-marker guards, and local intra-word integrity across monolingual and bilingual blocks. If the ONNX runtime is stopped, the extension falls back to its built-in offline rule engine. See [integrations/README.md](integrations/README.md) for the exact HTTP API contract and [duzui300/chunk-reader](https://github.com/duzui300/chunk-reader) for full extension documentation.
 
 ## Training reproduction
 
@@ -296,13 +296,13 @@ multilingual-idea-unit-chunker/
 
 ## Testing
 
-Run the Python unit tests from the repository root (`51` tests across 6 files; install `.[train]` to run the PyTorch gradient-accumulation and KD tests alongside the core suite):
+Run the Python unit tests from the repository root (`56` tests across 6 files; install `.[train]` to run the PyTorch gradient-accumulation and KD tests alongside the core suite):
 
 ```bash
 pytest -v
 ```
 
-For browser extension tests (`80` tests across 4 files), see **[duzui300/chunk-reader](https://github.com/duzui300/chunk-reader)**.
+For browser extension tests (`97` deterministic tests plus live WASM parity across 5 files), see **[duzui300/chunk-reader](https://github.com/duzui300/chunk-reader)**.
 
 ## License and acknowledgments
 
