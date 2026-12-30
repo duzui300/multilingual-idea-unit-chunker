@@ -10,12 +10,14 @@ import unicodedata
 
 from .schema import SPACED_LANGS, SUPPORTED_LANGS, Break, iter_chunks
 
-CLOSING_PUNCT: frozenset[str] = frozenset(".,;:!?)]}»」』）。、，；：！？…》】〉〕”’")
-UNAMBIGUOUS_OPENING_PUNCT: frozenset[str] = frozenset("([{«「『（《¡¿【〈〔“")
+CLOSING_PUNCT: frozenset[str] = frozenset(".,;:!?)]}»」』）。、，；：！？…》】〉〕”’%％‰°℃")
+UNAMBIGUOUS_OPENING_PUNCT: frozenset[str] = frozenset("([{«「『（《¡¿【〈〔“‘")
+AMBIGUOUS_QUOTES: frozenset[str] = frozenset({'"', "'"})
 SENTENCE_END_PUNCT: frozenset[str] = frozenset(".!?。！？")
 TRAILING_CLOSERS: frozenset[str] = frozenset(")]}»」』）”’\"'")
 CLAUSE_END_PUNCT: frozenset[str] = frozenset(",.;:!?，。；：！？、")
 DASH_SEPARATORS: frozenset[str] = frozenset("\u2014\u2013")
+CJK_PUNCT: frozenset[str] = frozenset("、。，；：！？「」『』（）《》【】〈〉〔〕…・ー")
 
 KNOWN_ABBREVS: frozenset[str] = frozenset(
     {
@@ -35,6 +37,30 @@ KNOWN_ABBREVS: frozenset[str] = frozenset(
         "u.k.",
         "fig.",
         "no.",
+        "al.",
+        "cf.",
+        "ca.",
+        "ed.",
+        "eds.",
+        "vol.",
+        "pp.",
+        "p.",
+        "ch.",
+        "sec.",
+        "ref.",
+        "approx.",
+        "inc.",
+        "ltd.",
+        "corp.",
+        "u.s.a.",
+        "ph.d.",
+        "z.b.",
+        "d.h.",
+        "bzw.",
+        "nr.",
+        "mme.",
+        "mlle.",
+        "p.ej.",
     }
 )
 
@@ -85,6 +111,9 @@ KO_BOUND_PARTICLES: frozenset[str] = frozenset(
         "부터",
         "까지",
     }
+)
+_KO_BOUND_PARTICLES_BY_LEN: tuple[str, ...] = tuple(
+    sorted(KO_BOUND_PARTICLES, key=len, reverse=True)
 )
 
 
@@ -489,6 +518,132 @@ def parse_marked(original_text: str, marked_text: str) -> ParseResult:
     return ParseResult(ok=True, breaks=canonical)
 
 
+def is_latin_letter_char(ch: str) -> bool:
+    if not ch:
+        return False
+    cp = ord(ch)
+    return (
+        (0x41 <= cp <= 0x5A)
+        or (0x61 <= cp <= 0x7A)
+        or (0x00C0 <= cp <= 0x024F and cp not in (0x00D7, 0x00F7))
+        or (0x1E00 <= cp <= 0x1EFF)
+    )
+
+
+def is_latin_word_char(ch: str) -> bool:
+    if not ch:
+        return False
+    cp = ord(ch)
+    return (
+        (0x41 <= cp <= 0x5A)
+        or (0x61 <= cp <= 0x7A)
+        or (0x30 <= cp <= 0x39)
+        or cp == 0x5F
+        or (0x00C0 <= cp <= 0x024F and cp not in (0x00D7, 0x00F7))
+        or (0x1E00 <= cp <= 0x1EFF)
+    )
+
+
+def is_hangul_char(ch: str) -> bool:
+    if not ch:
+        return False
+    cp = ord(ch)
+    return (
+        (0xAC00 <= cp <= 0xD7AF)
+        or (0x1100 <= cp <= 0x11FF)
+        or (0x3130 <= cp <= 0x318F)
+        or (0xA960 <= cp <= 0xA97F)
+        or (0xD7B0 <= cp <= 0xD7FF)
+    )
+
+
+def is_kana_char(ch: str) -> bool:
+    if not ch:
+        return False
+    cp = ord(ch)
+    return (
+        (0x3040 <= cp <= 0x309F)
+        or (0x30A0 <= cp <= 0x30FF)
+        or (0x31F0 <= cp <= 0x31FF)
+        or (0xFF65 <= cp <= 0xFF9F)
+    )
+
+
+def is_cjk_or_kana_char(ch: str) -> bool:
+    if not ch:
+        return False
+    cp = ord(ch)
+    return (
+        (0x4E00 <= cp <= 0x9FFF)
+        or (0x3400 <= cp <= 0x4DBF)
+        or (0xF900 <= cp <= 0xFAFF)
+        or (0x20000 <= cp <= 0x2EBEF)
+        or (0x3040 <= cp <= 0x309F)
+        or (0x30A0 <= cp <= 0x30FF)
+        or (0x31F0 <= cp <= 0x31FF)
+        or (0xFF65 <= cp <= 0xFF9F)
+    )
+
+
+def is_cjk_punct(ch: str) -> bool:
+    return ch in CJK_PUNCT
+
+
+def _starts_with_ko_bound_particle_unit(text: str, idx: int) -> bool:
+    n = len(text)
+    if idx < 0 or idx >= n:
+        return False
+    for particle in _KO_BOUND_PARTICLES_BY_LEN:
+        if text.startswith(particle, idx):
+            end = idx + len(particle)
+            if (
+                end == n
+                or text[end].isspace()
+                or unicodedata.category(text[end]).startswith("P")
+            ):
+                return True
+    return False
+
+
+def is_intra_word_split(text: str, idx: int) -> bool:
+    n = len(text)
+    if idx <= 0 or idx >= n:
+        return False
+    prev = text[idx - 1]
+    nxt = text[idx]
+
+    if is_latin_word_char(prev) and is_latin_word_char(nxt):
+        return True
+
+    if (
+        prev in ("-", "'", "\u2019", "/")
+        and is_latin_word_char(nxt)
+        and idx >= 2
+        and is_latin_word_char(text[idx - 2])
+    ):
+        return True
+    if (
+        nxt in ("-", "'", "\u2019", "/")
+        and is_latin_word_char(prev)
+        and idx + 1 < n
+        and is_latin_word_char(text[idx + 1])
+    ):
+        return True
+
+    if prev == "." and is_latin_word_char(nxt):
+        return True
+    if nxt == "." and is_latin_word_char(prev) and idx + 1 < n and "0" <= text[idx + 1] <= "9":
+        return True
+
+    if is_hangul_char(prev) and is_hangul_char(nxt):
+        return True
+
+    if is_latin_word_char(prev) and _starts_with_ko_bound_particle_unit(text, idx):
+        return True
+
+    return False
+
+
 def is_spaced_boundary(text: str, idx: int) -> bool:
     if idx <= 0 or idx >= len(text):
         return False
@@ -497,6 +652,23 @@ def is_spaced_boundary(text: str, idx: int) -> bool:
     prev_is_dash = text[idx - 1] in DASH_SEPARATORS
     next_is_dash = text[idx] in DASH_SEPARATORS
     return prev_is_dash != next_is_dash
+
+
+def is_valid_local_boundary(text: str, idx: int) -> bool:
+    if idx <= 0 or idx >= len(text):
+        return False
+    if is_intra_word_split(text, idx):
+        return False
+    prev = text[idx - 1]
+    nxt = text[idx]
+    if (
+        is_cjk_or_kana_char(prev)
+        or is_cjk_or_kana_char(nxt)
+        or is_cjk_punct(prev)
+        or is_cjk_punct(nxt)
+    ):
+        return True
+    return is_spaced_boundary(text, idx)
 
 
 def _strip_edge_punct(token: str) -> str:
@@ -520,6 +692,45 @@ def _is_punct_only(text: str) -> bool:
     return has_non_space
 
 
+def _is_closing_quote_at(text: str, idx: int) -> bool:
+    n = len(text)
+    if idx >= n or text[idx] not in AMBIGUOUS_QUOTES:
+        return False
+    if idx == 0 or text[idx - 1].isspace():
+        return False
+    nxt = idx + 1
+    if nxt >= n:
+        return True
+    return (
+        text[nxt].isspace()
+        or text[nxt] in CLOSING_PUNCT
+        or text[nxt] in AMBIGUOUS_QUOTES
+        or text[nxt] in DASH_SEPARATORS
+    )
+
+
+def _is_stranded_opening_punct(text: str, idx: int) -> bool:
+    if idx <= 0:
+        return True
+    prev_char = text[idx - 1]
+    if prev_char in UNAMBIGUOUS_OPENING_PUNCT:
+        return True
+    if prev_char in AMBIGUOUS_QUOTES:
+        if _is_closing_quote_at(text, idx - 1):
+            return False
+        if idx == 1:
+            return True
+        before = text[idx - 2]
+        if (
+            before.isspace()
+            or before in UNAMBIGUOUS_OPENING_PUNCT
+            or before in DASH_SEPARATORS
+            or (before in CLAUSE_END_PUNCT and before not in SENTENCE_END_PUNCT)
+        ):
+            return True
+    return False
+
+
 def _is_sentence_terminal(text: str, idx: int) -> bool:
     k = idx - 1
     while k >= 0 and text[k] in TRAILING_CLOSERS:
@@ -527,13 +738,18 @@ def _is_sentence_terminal(text: str, idx: int) -> bool:
     if k < 0 or text[k] not in SENTENCE_END_PUNCT:
         return False
     if text[k] == ".":
-        # Check for common abbreviations like Dr. / U.S. / e.g.
         token_start = k
         while token_start > 0 and not text[token_start - 1].isspace():
             token_start -= 1
-        token = text[token_start : k + 1].lstrip("([{\"'«“").lower()
-        if token in KNOWN_ABBREVS:
+        raw_token = text[token_start : k + 1].lstrip("([{\"'«“‘")
+        if raw_token.lower() in KNOWN_ABBREVS:
             return False
+        if len(raw_token) == 2 and "A" <= raw_token[0] <= "Z" and raw_token[1] == ".":
+            next_pos = idx
+            while next_pos < len(text) and text[next_pos].isspace():
+                next_pos += 1
+            if next_pos < len(text) and text[next_pos].isupper():
+                return False
     return True
 
 
@@ -590,12 +806,10 @@ def validate_record(
             next_non_space_idx += 1
         if next_non_space_idx < text_len and text[next_non_space_idx] in CLOSING_PUNCT:
             failures.append(f"DETACHED_CLOSING_PUNCT:{idx}")
-        elif lang in SPACED_LANGS and not is_spaced_boundary(text, idx):
+        elif (lang in SPACED_LANGS and not is_valid_local_boundary(text, idx)) or is_intra_word_split(text, idx):
             failures.append(f"MID_WORD_SPLIT:{idx}")
 
-        if prev_char in UNAMBIGUOUS_OPENING_PUNCT or (
-            prev_char == '"' and (idx == 1 or text[idx - 2].isspace())
-        ):
+        if _is_stranded_opening_punct(text, idx):
             failures.append(f"STRANDED_OPENING_PUNCT:{idx}")
 
         if level == 1 and _is_sentence_terminal(text, idx):

@@ -90,6 +90,20 @@ def test_detect_language_script_precedence_and_tie_fallback() -> None:
     assert detect_language("使用 CSS API 进行中文分块测试") == "zh"
     assert detect_language("CSS API를 사용하는 한국어 테스트") == "ko"
 
+    # Dominant-script bilingual and intra-sentential mixed-text detection.
+    bilingual_en_zh = (
+        "Third, because the LLM is actively simulating emergent traits of the Assistant persona, "
+        "these internal representations can shift when models are fine-tuned on narrow domains, "
+        "as observed in Wang et al. (2025) and Chen et al. (2025) across diverse benchmarks.\n"
+        "第三，由于LLM正在主动模拟助手角色中涌现的特征，这些内部表征可能会发生偏移，"
+        "正如我们在Wang等人（2025）和Chen等人（2025）的基准测试中所观察到的那样。"
+    )
+    assert detect_language(bilingual_en_zh) == "en"
+    assert detect_language("这篇 paper 讨论了 Transformer 的 scaling law，但实验结果并不支持作者最初的 hypothesis。") == "zh"
+    assert detect_language("この研究では large language model の reasoning ability について詳しく分析している。") == "ja"
+    assert detect_language("이 논문은 Transformer architecture의 효율성을 실험적으로 분석한다.") == "ko"
+    assert detect_language("正如我们在Wang等人（2025）和Chen等人（2025）的研究中看到的那样，模型表现非常稳定。") == "zh"
+
 
 def test_filter_breaks_by_mode_and_utf16_emoji_formatting() -> None:
     text = "Read 😀 fast, stay calm. 𠀀漢字を学ぶ。"

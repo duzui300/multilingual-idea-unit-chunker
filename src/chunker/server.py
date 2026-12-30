@@ -18,6 +18,7 @@ from .schema import (
     iter_chunks,
     to_utf16_spans,
 )
+from .validator import is_latin_letter_char
 
 LATIN_LANGS: tuple[str, ...] = ("en", "es", "fr", "de", "it", "pt")
 LEVEL_MODES: frozenset[str] = frozenset({"auto", "fine", "coarse"})
@@ -194,6 +195,14 @@ def _is_cjk_ideograph(cp: int) -> bool:
     )
 
 
+def _pick_cjk_lang(hangul: int, kana: int) -> str:
+    if hangul > 0 and hangul >= kana:
+        return "ko"
+    if kana > 0:
+        return "ja"
+    return "zh"
+
+
 def detect_language(text: str) -> str:
     if not text or not text.strip():
         return "en"
@@ -201,6 +210,7 @@ def detect_language(text: str) -> str:
     hangul = 0
     kana = 0
     cjk = 0
+    latin = 0
     for ch in text:
         cp = ord(ch)
         if _is_hangul(cp):
@@ -209,13 +219,12 @@ def detect_language(text: str) -> str:
             kana += 1
         elif _is_cjk_ideograph(cp):
             cjk += 1
+        elif is_latin_letter_char(ch):
+            latin += 1
 
-    if hangul > 0 and hangul >= kana:
-        return "ko"
-    if kana > 0:
-        return "ja"
-    if cjk > 0:
-        return "zh"
+    cjk_total = hangul + kana + cjk
+    if cjk_total > 0 and (latin == 0 or 1.8 * cjk_total >= latin):
+        return _pick_cjk_lang(hangul, kana)
 
     lower = text.lower()
     scores: dict[str, float] = {lang: 0.0 for lang in LATIN_LANGS}
@@ -247,6 +256,9 @@ def detect_language(text: str) -> str:
         if scores[lang] > best_score:
             best_lang = lang
             best_score = scores[lang]
+
+    if best_score == 0.0 and cjk_total > 0:
+        return _pick_cjk_lang(hangul, kana)
     return best_lang
 
 

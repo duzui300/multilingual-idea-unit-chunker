@@ -18,7 +18,12 @@ from chunker.inference import (
     stitch_window_probs,
 )
 from chunker.schema import iter_chunks, to_utf16_spans
-from chunker.validator import is_spaced_boundary, validate_record
+from chunker.validator import (
+    is_intra_word_split,
+    is_spaced_boundary,
+    is_valid_local_boundary,
+    validate_record,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -658,3 +663,207 @@ def test_inline_list_marker_anti_orphan_and_dp_lead_bonus() -> None:
 
     dp_long = decode_probs_to_breaks_dp(text, offsets, probs, "en", "long")
     assert offsets[idx_involve][1] in {b["char_idx"] for b in dp_long}
+
+
+def test_local_intra_word_integrity_and_cross_script_boundaries() -> None:
+    samples = [
+        ("actively", 6),
+        ("representations", 10),
+        ("emergent", 6),
+        ("Chen", 1),
+        ("fine-tuned", 5),
+        ("fine-tuned", 4),
+        ("we\u2019ve", 3),
+        ("we\u2019ve", 2),
+        ("3.14", 2),
+        ("3.14", 1),
+        ("and/or", 4),
+        ("and/or", 3),
+        ("architecture의 효율성을", 12),
+        ("효율성을", 2),
+    ]
+    for sample, split_idx in samples:
+        assert is_intra_word_split(sample, split_idx), f"expected intra-word block for {sample!r}@{split_idx}"
+        assert not is_valid_local_boundary(sample, split_idx)
+
+    # Mid-word splits inside a Chinese-labeled block must be dropped in both argmax and DP.
+    text_mix = "正如Wang等人和Chen等人分析representations以及fine-tuned和3.14还有and/or。"
+    c_mid = text_mix.index("Chen") + 1
+    rep_mid = text_mix.index("representations") + 10
+    hy_mid = text_mix.index("fine-tuned") + 5
+    dec_mid = text_mix.index("3.14") + 2
+    sl_mid = text_mix.index("and/or") + 4
+    wang_end = text_mix.index("Wang") + 4
+
+    offsets = [
+        (0, 2),
+        (2, wang_end),
+        (wang_end, text_mix.index("Chen")),
+        (text_mix.index("Chen"), c_mid),
+        (c_mid, text_mix.index("Chen") + 4),
+        (text_mix.index("Chen") + 4, text_mix.index("representations")),
+        (text_mix.index("representations"), rep_mid),
+        (rep_mid, text_mix.index("representations") + 15),
+        (text_mix.index("representations") + 15, text_mix.index("fine-tuned")),
+        (text_mix.index("fine-tuned"), hy_mid),
+        (hy_mid, text_mix.index("fine-tuned") + 10),
+        (text_mix.index("fine-tuned") + 10, text_mix.index("3.14")),
+        (text_mix.index("3.14"), dec_mid),
+        (dec_mid, text_mix.index("3.14") + 4),
+        (text_mix.index("3.14") + 4, text_mix.index("and/or")),
+        (text_mix.index("and/or"), sl_mid),
+        (sl_mid, len(text_mix) - 1),
+        (len(text_mix) - 1, len(text_mix)),
+    ]
+    bad_tok_indices = {3, 6, 9, 12, 15}
+    labels = [1 if i in bad_tok_indices or i == 1 else 0 for i in range(len(offsets))]
+    breaks = decode_token_predictions_to_breaks(text_mix, offsets, labels, "zh")
+    assert breaks == [{"char_idx": wang_end, "level": 1}]
+    assert validate_record(text_mix, breaks, "zh").ok
+
+    # Validator catches mid-Latin split inside zh, while allowing CJK boundary inside en.
+    bad_zh = validate_record(text_mix, [{"char_idx": rep_mid, "level": 1}], "zh")
+    assert not bad_zh.ok and any(f.startswith("MID_WORD_SPLIT:") for f in bad_zh.failures)
+
+    bilingual = "Models shift.\n第三，由于LLM正在模拟特征。"
+    zh_comma = bilingual.index("，") + 1
+    assert is_valid_local_boundary(bilingual, zh_comma)
+    assert validate_record(
+        bilingual,
+        [{"char_idx": bilingual.index(".") + 1, "level": 2}, {"char_idx": zh_comma, "level": 1}],
+        "en",
+    ).ok
+
+    # Korean Latin+bound-particle integrity: architecture|의 forbidden, architecture의| allowed.
+    ko_mix = "이 논문은 Transformer architecture의 효율성을 분석한다."
+    arch_end = ko_mix.index("architecture") + len("architecture")
+    eojeol_end = arch_end + 1
+    assert is_intra_word_split(ko_mix, arch_end)
+    assert is_valid_local_boundary(ko_mix, eojeol_end)
+
+
+def test_unified_script_aware_length_prefix_and_multiscript_guards() -> None:
+    # Unified reading units preserve monolingual calibration while balancing mixed scripts.
+    p_en = _build_length_prefix("fine-tuned we\u2019ve 3.14 and/or 1,200 中文", "en")
+    assert p_en[len("fine-tuned")] == pytest.approx(1.0)
+    assert p_en[len("fine-tuned we\u2019ve")] == pytest.approx(2.0)
+    assert p_en[len("fine-tuned we\u2019ve 3.14")] == pytest.approx(3.0)
+    assert p_en[len("fine-tuned we\u2019ve 3.14 and/or")] == pytest.approx(4.0)
+    assert p_en[len("fine-tuned we\u2019ve 3.14 and/or 1,200")] == pytest.approx(5.0)
+    assert p_en[-1] == pytest.approx(5.0 + 2.0 * (7.5 / 14.0))
+
+    p_zh = _build_length_prefix("这篇 paper 讨论了 Transformer 的 scaling law，", "zh")
+    expected_zh = 2.0 + (14.0 / 7.5) + 3.0 + (14.0 / 7.5) + 1.0 + 2.0 * (14.0 / 7.5) + 1.0
+    assert p_zh[-1] == pytest.approx(expected_zh)
+
+    p_ko = _build_length_prefix("이 논문은 Transformer architecture의 효율성을", "ko")
+    expected_ko = 1.0 + 1.0 + (5.5 / 7.5) + (5.5 / 7.5) + 1.0
+    assert p_ko[-1] == pytest.approx(expected_ko)
+
+    # Multi-script anti-orphan guards work regardless of top-level paragraph lang:
+    # 1) Chinese '的' blocked even when lang='en'.
+    en_zh = "Results hold.\n我们看了一本有趣的书。"
+    de_pos = en_zh.index("的")
+    offsets_ez = [
+        (0, 7), (8, 13), (14, 16), (16, 17), (17, 19), (19, de_pos), (de_pos, de_pos + 1), (de_pos + 1, len(en_zh))
+    ]
+    labels_ez = [0, 2, 0, 0, 0, 1, 0, 0]
+    breaks_ez = decode_token_predictions_to_breaks(en_zh, offsets_ez, labels_ez, "en")
+    assert all(b["char_idx"] != de_pos for b in breaks_ez)
+
+    # 2) Japanese 'の' blocked even when lang='en', and Japanese Kanji '地震' not blocked by ZH guard.
+    en_ja = "Note.\n地震の対策が重要。"
+    no_pos = en_ja.index("の")
+    ji_pos = en_ja.index("地")
+    offsets_ej = [(0, 5), (6, 8), (8, 9), (9, 11), (11, 12), (12, len(en_ja))]
+    labels_ej = [2, 1, 0, 0, 0, 0]
+    breaks_ej = decode_token_predictions_to_breaks(en_ja, offsets_ej, labels_ej, "en")
+    assert breaks_ej == [{"char_idx": 5, "level": 2}]
+    assert all(b["char_idx"] != no_pos for b in breaks_ej)
+    assert ji_pos > 5
+
+    # 3) English dangling 'the' blocked even when lang='zh'.
+    zh_en_art = "我们观察到 traits of the Assistant persona 在变化。"
+    the_end = zh_en_art.index("the") + 3
+    offsets_za = [
+        (0, 5),
+        (6, 12),
+        (13, 15),
+        (16, the_end),
+        (the_end + 1, zh_en_art.index("Assistant") + 9),
+        (zh_en_art.index("persona"), zh_en_art.index("persona") + 7),
+        (zh_en_art.index("在"), len(zh_en_art)),
+    ]
+    probs_za = [
+        (0.90, 0.05, 0.05),
+        (0.90, 0.05, 0.05),
+        (0.90, 0.05, 0.05),
+        (0.01, 0.97, 0.02),  # adversarial break right after 'the'
+        (0.90, 0.05, 0.05),
+        (0.10, 0.80, 0.10),
+        (0.90, 0.05, 0.05),
+    ]
+    dp_za = decode_probs_to_breaks_dp(zh_en_art, offsets_za, probs_za, "zh", "short")
+    assert all(b["char_idx"] != the_end for b in dp_za)
+    arg_za = decode_token_predictions_to_breaks(zh_en_art, offsets_za, [0, 0, 0, 1, 0, 0, 0], "zh")
+    assert arg_za == []
+
+    # 4) Inline list marker '(1)' anti-orphan works in zh too.
+    zh_list = "步骤包括 (1) 收集数据以及 (2) 验证结果。"
+    one_end = zh_list.index("(1)") + 3
+    offsets_zl = [(0, 4), (5, one_end), (one_end + 1, zh_list.index("(2)") - 1), (zh_list.index("(2)"), zh_list.index("(2)") + 3), (zh_list.index("验"), len(zh_list))]
+    assert decode_token_predictions_to_breaks(zh_list, offsets_zl, [0, 1, 0, 0, 0], "zh") == []
+
+
+def test_abbrevs_initials_newline_boundary_and_quotes_symbols() -> None:
+    # 1) Expanded KNOWN_ABBREVS (al.) and single-letter initials (J. K. Rowling).
+    cite = "Observed in Wang et al. (2025) and J. K. Rowling wrote this book."
+    offsets_c = _word_offsets(cite)
+    probs_c: list[tuple[float, float, float]] = [(0.95, 0.03, 0.02) for _ in offsets_c]
+    al_end = cite.index("al.") + 3
+    j_end = cite.index("J.") + 2
+    k_end = cite.index("K.") + 2
+    dp_c = decode_probs_to_breaks_dp(cite, offsets_c, probs_c, "en", "standard")
+    assert all(b["char_idx"] not in (al_end, j_end, k_end) for b in dp_c)
+
+    # 2) Explicit newline forces hard level-2 segment boundary even without punctuation or high prob.
+    multiline = "First line without period\n第二行没有句号继续阅读"
+    nl_pos = multiline.index("\n")
+    offsets_ml = [(0, 5), (6, 10), (11, 18), (19, nl_pos), (nl_pos + 1, nl_pos + 4), (nl_pos + 4, len(multiline))]
+    probs_ml = [(0.95, 0.03, 0.02) for _ in offsets_ml]
+    for gran in ("short", "standard", "long"):
+        dp_ml = decode_probs_to_breaks_dp(multiline, offsets_ml, probs_ml, "en", gran)
+        assert {"char_idx": nl_pos, "level": 2} in dp_ml
+
+    # 3) Closing symbols (%, ℃) stay attached; left single quote ‘ never stranded;
+    #    fused ：" and —" rewind cleanly while closing —" stays valid.
+    pct_text = "Efficiency rose 50% at 20℃ today."
+    offsets_pct = [(0, 10), (11, 15), (16, 18), (18, 19), (20, 22), (23, 25), (25, 26), (27, 33)]
+    labels_pct = [0, 0, 1, 0, 0, 1, 0, 0]
+    breaks_pct = decode_token_predictions_to_breaks(pct_text, offsets_pct, labels_pct, "en")
+    assert breaks_pct == [{"char_idx": 19, "level": 1}, {"char_idx": 26, "level": 1}]
+    assert validate_record(pct_text, breaks_pct, "en").ok
+
+    quote_zh = '他说："明天再试一次。"大家都同意。'
+    offsets_qz = [(0, 2), (2, 4), (4, 11), (11, 12), (12, len(quote_zh))]
+    breaks_qz = decode_token_predictions_to_breaks(quote_zh, offsets_qz, [0, 1, 0, 2, 0], "zh")
+    assert breaks_qz == [{"char_idx": 3, "level": 1}, {"char_idx": 12, "level": 2}]
+    assert validate_record(quote_zh, breaks_qz, "zh").ok
+
+    single_q = "Read \u2018carefully\u2019 now."
+    offsets_sq = [(0, 4), (5, 6), (6, 15), (15, 16), (17, 21)]
+    breaks_sq = decode_token_predictions_to_breaks(single_q, offsets_sq, [0, 1, 0, 0, 0], "en")
+    assert breaks_sq == []
+
+    dash_open = 'Express emotions\u2014"like joy" today.'
+    em_idx = dash_open.index("\u2014")
+    offsets_do = [(0, 7), (8, em_idx), (em_idx, em_idx + 2), (em_idx + 2, em_idx + 6), (em_idx + 7, em_idx + 11), (em_idx + 12, len(dash_open))]
+    breaks_do = decode_token_predictions_to_breaks(dash_open, offsets_do, [0, 0, 1, 0, 0, 0], "en")
+    assert breaks_do == [{"char_idx": em_idx + 1, "level": 1}]
+
+    dash_close = '"Perhaps\u2014" But he stopped.'
+    close_end = dash_close.index('" But') + 1
+    offsets_dc = [(0, 1), (1, 8), (8, 10), (11, 14), (15, 17), (18, len(dash_close))]
+    breaks_dc = decode_token_predictions_to_breaks(dash_close, offsets_dc, [0, 0, 2, 0, 0, 0], "en")
+    assert breaks_dc == [{"char_idx": close_end, "level": 2}]
+    assert validate_record(dash_close, breaks_dc, "en").ok
