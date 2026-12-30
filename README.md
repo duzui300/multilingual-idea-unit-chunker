@@ -2,7 +2,7 @@
 
 Lightweight 9-language reading idea-unit chunker (`en`, `es`, `fr`, `ja`, `ko`, `de`, `zh`, `it`, `pt`) with a local ONNX Runtime HTTP server and a Manifest V3 browser extension. The model predicts 3-level token boundaries (`0` no break, `1` secondary idea unit, `2` major clause or sentence boundary) over full paragraphs, decodes 3 reading granularities (`S`, `M`, `L`) via neural-probability 1D dynamic programming, and emits exact UTF-16 highlight offsets for the CSS Custom Highlight API. Unlike RAG document chunkers that split text into fixed-token windows for retrieval, this model segments prose into short syntactic reading units that follow natural eye movement.
 
-The default Phase 3 (v3) serving artifact is `MiniLM v3 KD Pruned 45k` INT8 (`outputs/minilm_v3_pruned45k`). This `39.37 MB` total bundle (`37.62 MB` ONNX INT8 plus `1.75 MB` `tokenizer.json`) achieves `0.00%` hard structural violations across `1,009` held-out test records (`0.8578` v1 test, `0.8405` v2 test, `0.8299` v3 test), `35.2 ms` (`35.23 ms`) laptop CPU P50 latency at 256 tokens, and `228 MB` (`228.05 MB`) peak RSS.
+The default Phase 3 (v3) serving artifact is `MiniLM v3 KD Pruned 45k` INT8 (`outputs/minilm_v3_pruned45k`). This `39.37 MB` total bundle (`37.62 MB` ONNX INT8 plus `1.75 MB` `tokenizer.json`) achieves `0.00%` hard structural violations across `1,009` held-out test records (`0.8578` v1 test, `0.8374` v2 test, `0.8295` v3 test under live BS=1 `OnnxChunker`, and `0.8405` v2 / `0.8299` v3 under batched ORT evaluation), `35.23 ms` laptop CPU P50 latency at 256 tokens, and `228.05 MB` peak RSS.
 
 ## Live examples
 
